@@ -1,13 +1,13 @@
 # Tomato Live
 
-Go backend for order dispatch and live tracking. This initial milestone provides HTTP infrastructure, PostgreSQL and Redis connectivity, structured logging, graceful shutdown and a CI workflow. Goose applies the embedded PostgreSQL migrations at startup. JWT middleware and order rules are tested independently. Business HTTP routes and dispatch workers are pending.
+Go backend for order dispatch and live tracking. This initial milestone provides HTTP infrastructure, PostgreSQL and Redis connectivity, structured logging, graceful shutdown and a CI workflow. Goose applies the embedded PostgreSQL migrations at startup. JWT-protected checkout, order retrieval, status changes, payment webhooks and rider pings are available. READY writes an outbox event. Dispatch workers are pending.
 
 ## Local stack
 
-Start a Docker engine. On macOS with Colima, run `colima start`. From this directory run
+Start a Docker engine. On macOS with Colima, run `colima start`. From this directory, run `sh scripts/local-env.sh` once to generate separate JWT and webhook secrets in the ignored `.env` file. Then run
 
 ```sh
-docker-compose -f deployments/docker-compose.yml up -d --build --wait
+docker-compose --env-file .env -f deployments/docker-compose.yml up -d --build --wait
 ./scripts/smoke.sh
 ```
 
@@ -19,16 +19,16 @@ Use `docker compose` in place of `docker-compose` if using the Docker CLI plugin
 - `/readyz` returns 503 if either database cannot respond within the shared two-second budget.
 - `/metrics` exposes Prometheus runtime and process metrics.
 
-Stop the stack with `docker-compose -f deployments/docker-compose.yml down`. PostgreSQL data stays in the named volume.
+Stop the stack with `docker-compose --env-file .env -f deployments/docker-compose.yml down`. PostgreSQL data stays in the named volume.
 
 ## Run Go directly
 
 With Go 1.27.5 or later, start only the dependencies on a clean stack.
 
 ```sh
-docker-compose -f deployments/docker-compose.yml up -d --wait postgres redis
+docker-compose --env-file .env -f deployments/docker-compose.yml up -d --wait postgres redis
 set -a
-. ./.env.example
+. ./.env
 set +a
 go run ./cmd/server
 ```
@@ -70,3 +70,19 @@ Run the PostgreSQL integration test with the local database running. It creates 
 ```sh
 TEST_DATABASE_URL="$DATABASE_URL" go test -race -count=1 -v ./db
 ```
+
+## Local checkout test
+
+For local testing only, enable actor provisioning for a single Compose launch. The hook issues 24-hour tokens and seeds up to 1,000 actors per role at the supplied coordinates. Keep it disabled outside the assessment environment.
+
+```sh
+set -a
+. ./.env
+set +a
+ENABLE_EVAL_HOOKS=true docker-compose --env-file .env -f deployments/docker-compose.yml up -d --wait
+python3 scripts/journey.py
+docker-compose --env-file .env -f deployments/docker-compose.yml up -d --wait
+python3 scripts/journey.py --disabled
+```
+
+The test creates new data, verifies ownership, retries checkout and payment, then confirms READY. Set WEBHOOK_SECRET separately on the evaluation deployment. The provider signs the timestamp, a period and the exact request bytes with HMAC-SHA256. Identical authenticated retries return 200 without applying payment twice.

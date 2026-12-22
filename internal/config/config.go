@@ -7,6 +7,7 @@ import (
 )
 
 type Config struct {
+	JWTSecret, WebhookSecret                 string
 	Mode, Address, DatabaseURL, RedisAddress string
 	Eval                                     bool
 }
@@ -33,6 +34,11 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("invalid ENABLE_EVAL_HOOKS")
 		}
 		c.Eval = b
+	}
+	c.JWTSecret = os.Getenv("JWT_SECRET")
+	c.WebhookSecret = os.Getenv("WEBHOOK_SECRET")
+	if len(c.JWTSecret) < 32 || c.WebhookSecret == "" || c.JWTSecret == c.WebhookSecret {
+		return Config{}, fmt.Errorf("require distinct JWT_SECRET (32+ bytes) and WEBHOOK_SECRET")
 	}
 	return c, nil
 }

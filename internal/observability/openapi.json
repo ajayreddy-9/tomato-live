@@ -43,7 +43,7 @@
       "post": {
         "summary": "Seed nearby actors when enabled. Otherwise return 404.",
         "tags": [
-          "Planned"
+          "Evaluation"
         ],
         "security": [],
         "parameters": [],
@@ -85,7 +85,7 @@
       "post": {
         "summary": "Customer checkout in minor units. Same key and input replay the original response.",
         "tags": [
-          "Planned"
+          "Orders"
         ],
         "security": [
           {
@@ -141,7 +141,7 @@
       "get": {
         "summary": "Read an authorized order",
         "tags": [
-          "Planned"
+          "Orders"
         ],
         "security": [
           {
@@ -187,7 +187,7 @@
       "post": {
         "summary": "Restaurant accepts paid orders and marks ready. Assigned rider picks up and delivers. Cancellation only before pickup.",
         "tags": [
-          "Planned"
+          "Orders"
         ],
         "security": [
           {
@@ -290,7 +290,7 @@
       "post": {
         "summary": "Rider ping every 5 seconds. Offline after 60 seconds.",
         "tags": [
-          "Planned"
+          "Riders"
         ],
         "security": [
           {
@@ -440,7 +440,7 @@
       "post": {
         "summary": "Verify t=<seconds>,v1=<hex HMAC-SHA256 over t.rawBody>. Reject timestamps outside 300 seconds. Acknowledge identical retries once paid.",
         "tags": [
-          "Planned"
+          "Payments"
         ],
         "security": [],
         "parameters": [

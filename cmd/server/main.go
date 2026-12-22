@@ -13,8 +13,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	migrate "tomato-live/db"
+	"tomato-live/internal/auth"
 	"tomato-live/internal/config"
+	"tomato-live/internal/eval"
 	"tomato-live/internal/observability"
+	"tomato-live/internal/orders"
+	"tomato-live/internal/payments"
+	"tomato-live/internal/riders"
 )
 
 func main() {
@@ -48,6 +53,17 @@ func run() error {
 	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddress})
 	defer cache.Close()
 	router := observability.Router(db.Ping, func(ctx context.Context) error { return cache.Ping(ctx).Err() })
+	tokens, err := auth.NewTokens(cfg.JWTSecret)
+	if err != nil {
+		return err
+	}
+	locations := riders.NewStore(cache)
+	orders.Register(router, db, tokens)
+	payments.Register(router, db, []byte(cfg.WebhookSecret))
+	riders.Register(router, locations, tokens)
+	if cfg.Eval {
+		eval.Register(router, db, tokens, locations)
+	}
 	srv := http.Server{Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
