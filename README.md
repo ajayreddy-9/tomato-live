@@ -1,6 +1,10 @@
 # Tomato Live
 
-Go backend for order dispatch and live tracking. This initial milestone provides HTTP infrastructure, PostgreSQL and Redis connectivity, structured logging, graceful shutdown and a CI workflow. Goose applies the embedded PostgreSQL migrations at startup. JWT-protected checkout, order retrieval, status changes, payment webhooks and rider pings are available. READY writes an outbox event. An Asynq worker offers READY orders to nearby riders.
+Go backend for order dispatch and live tracking. PostgreSQL stores order and assignment state. Redis indexes rider locations and carries tracking notifications. Asynq processes dispatch and expiry jobs outside HTTP requests.
+
+[Live API documentation](https://api-production-59e4d11e.up.railway.app/docs) · [OpenAPI JSON](https://api-production-59e4d11e.up.railway.app/openapi.json) · [Readiness](https://api-production-59e4d11e.up.railway.app/readyz) · [Load test results](docs/performance.md)
+
+The live environment is for synthetic assessment data only. Create actors with POST /api/eval/actors, place an order with a customer token and an Idempotency-Key, submit a signed payment, then use the restaurant token to mark the order ACCEPTED and READY. Poll rider offers, accept one and mark the order PICKED_UP and DELIVERED with that rider's token. The customer can stream updates or ask about the same order throughout the journey.
 
 ## Local stack
 
