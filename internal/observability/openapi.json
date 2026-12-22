@@ -1,0 +1,9 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Tomato Live", "version": "0.1.0", "description": "Foundation endpoints only."},
+  "paths": {
+    "/healthz": {"get":{"summary":"Check HTTP liveness","responses":{"200":{"description":"Running"}}}},
+    "/readyz": {"get":{"summary":"Check PostgreSQL and Redis","responses":{"200":{"description":"Ready"},"503":{"description":"Dependency unavailable"}}}},
+    "/metrics": {"get":{"summary":"Scrape Prometheus metrics","responses":{"200":{"description":"Runtime metrics"}}}}
+  }
+}

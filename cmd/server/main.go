@@ -1,0 +1,57 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+	"tomato-live/internal/config"
+	"tomato-live/internal/observability"
+)
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	if err := run(); err != nil {
+		slog.Error("server stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if cfg.Mode == "worker" {
+		return errors.New("worker-only mode requires the upcoming dispatch module")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	db, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return errors.New("invalid database configuration")
+	}
+	defer db.Close()
+	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddress})
+	defer cache.Close()
+	router := observability.Router(db.Ping, func(ctx context.Context) error { return cache.Ping(ctx).Err() })
+	srv := http.Server{Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
+	done := make(chan error, 1)
+	go func() { done <- srv.ListenAndServe() }()
+	slog.Info("starting HTTP server", "address", cfg.Address)
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		timeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return srv.Shutdown(timeout)
+	}
+}
