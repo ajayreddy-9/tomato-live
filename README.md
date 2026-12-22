@@ -131,7 +131,7 @@ docker-compose --env-file .env -f deployments/docker-compose.yml up -d --wait
 python3 scripts/journey.py --disabled
 ```
 
-The test creates new data, verifies ownership, retries checkout and payment, then confirms nearest-rider dispatch, acceptance, pickup and delivery. Set WEBHOOK_SECRET separately on the evaluation deployment. The provider signs the timestamp, a period and the exact request bytes with HMAC-SHA256. Identical authenticated retries return 200 without applying payment twice.
+The test creates new data, verifies ownership, retries checkout and payment, then confirms nearest-rider dispatch, acceptance, pickup and delivery. Set WEBHOOK_SECRET separately on the evaluation deployment. The provider signs the timestamp, a period and the exact request bytes with HMAC-SHA256. The first valid payment returns 200. Replayed event IDs and further successes for a paid order return 409 without applying payment twice.
 
 ## Dispatch
 

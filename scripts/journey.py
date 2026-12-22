@@ -69,8 +69,8 @@ assert pending["delay_reason"] == "PAYMENT_PENDING"
 call(path + "/status", dict(status="ACCEPTED"), shop, 409)
 event = dict(id=str(uuid.uuid4()), type="payment.succeeded",
              data=dict(order_id=placed["id"], amount=12500))
-for _ in range(2):
-    call("/payments/webhook", event)
+call("/payments/webhook", event)
+call("/payments/webhook", event, expected=409)
 for status in ("ACCEPTED", "READY"):
     call(path + "/status", dict(status=status), shop)
 assert call(path, actor=customer)["status"] == "READY"

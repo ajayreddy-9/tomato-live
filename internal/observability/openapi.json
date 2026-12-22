@@ -438,7 +438,7 @@
     },
     "/api/payments/webhook": {
       "post": {
-        "summary": "Verify t=<seconds>,v1=<hex HMAC-SHA256 over t.rawBody>. Reject timestamps outside 300 seconds. Acknowledge identical retries once paid.",
+        "summary": "Verify t=<seconds>,v1=<hex HMAC-SHA256 over t.rawBody>. Reject timestamps outside 300 seconds. Return 200 once. Reject replays and already-paid orders with 409.",
         "tags": [
           "Payments"
         ],

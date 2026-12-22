@@ -22,23 +22,19 @@ func record(ctx context.Context, pool *pgxpool.Pool, e event) error {
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err != nil || total != e.Data.Amount || paid {
-			var same bool
-			check := tx.QueryRow(ctx, `SELECT order_id=$2 AND amount=$3 FROM webhook_events WHERE event_id=$1`, e.ID, e.Data.OrderID, e.Data.Amount).Scan(&same)
-			if check == nil {
-				if same {
-					return nil
-				}
-				return conflict
-			}
-			if !errors.Is(check, pgx.ErrNoRows) {
+		if paid {
+			return conflict
+		}
+		if err != nil || total != e.Data.Amount {
+			var seen bool
+			if check := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM webhook_events WHERE event_id=$1)", e.ID).Scan(&seen); check != nil {
 				return check
+			}
+			if seen {
+				return conflict
 			}
 			if err != nil {
 				return missing
-			}
-			if paid {
-				return conflict
 			}
 			return mismatch
 		}

@@ -164,9 +164,18 @@ func TestCommerce(t *testing.T) {
 		}
 		event := fmt.Sprintf(`{"id":"event%s","type":"payment.succeeded","data":{"order_id":"%s","amount":125}}`, key, o.ID)
 		expect(call("", hook, strings.Replace(event, "125}", "124}", 1), ""), 400)
+		paymentWins := 0
 		for _, w := range parallel("", hook, event, "") {
-			expect(w, 200)
+			if w.Code == 200 {
+				paymentWins++
+			} else {
+				expect(w, 409)
+			}
 		}
+		if paymentWins != 1 {
+			t.Fatalf("got %d successful webhook responses, want one", paymentWins)
+		}
+		expect(call("", hook, event, ""), 409)
 		expect(call("", hook, strings.Replace(event, "event", "different", 1), ""), 409)
 		expect(call("", hook, strings.Replace(event, "125}", "126}", 1), ""), 409)
 		check("SELECT count(*)=1 FROM webhook_events WHERE order_id=$1", o.ID)
