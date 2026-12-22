@@ -339,7 +339,7 @@
       "get": {
         "summary": "List own unexpired pending offers",
         "tags": [
-          "Planned"
+          "Dispatch"
         ],
         "security": [
           {
@@ -385,7 +385,7 @@
       "post": {
         "summary": "Accept own offer before 30 seconds. Conflicts return 409.",
         "tags": [
-          "Planned"
+          "Dispatch"
         ],
         "security": [
           {

@@ -1,6 +1,6 @@
 # Tomato Live
 
-Go backend for order dispatch and live tracking. This initial milestone provides HTTP infrastructure, PostgreSQL and Redis connectivity, structured logging, graceful shutdown and a CI workflow. Goose applies the embedded PostgreSQL migrations at startup. JWT-protected checkout, order retrieval, status changes, payment webhooks and rider pings are available. READY writes an outbox event. Dispatch workers are pending.
+Go backend for order dispatch and live tracking. This initial milestone provides HTTP infrastructure, PostgreSQL and Redis connectivity, structured logging, graceful shutdown and a CI workflow. Goose applies the embedded PostgreSQL migrations at startup. JWT-protected checkout, order retrieval, status changes, payment webhooks and rider pings are available. READY writes an outbox event. An Asynq worker offers READY orders to nearby riders.
 
 ## Local stack
 
@@ -33,7 +33,7 @@ set +a
 go run ./cmd/server
 ```
 
-The server reads environment variables directly. Set HTTP_ADDR to 127.0.0.1:8080 for local-only host access. API and all modes currently start the same HTTP process. Worker-only mode explicitly fails until dispatch is implemented.
+The server reads environment variables directly. Set HTTP_ADDR to 127.0.0.1:8080 for local-only host access. RUN_MODE defaults to all (HTTP and worker). Use api or worker to scale the processes independently. Both require the same PostgreSQL and Redis settings.
 
 ## Checks
 
@@ -85,4 +85,12 @@ docker-compose --env-file .env -f deployments/docker-compose.yml up -d --wait
 python3 scripts/journey.py --disabled
 ```
 
-The test creates new data, verifies ownership, retries checkout and payment, then confirms READY. Set WEBHOOK_SECRET separately on the evaluation deployment. The provider signs the timestamp, a period and the exact request bytes with HMAC-SHA256. Identical authenticated retries return 200 without applying payment twice.
+The test creates new data, verifies ownership, retries checkout and payment, then confirms nearest-rider dispatch, acceptance, pickup and delivery. Set WEBHOOK_SECRET separately on the evaluation deployment. The provider signs the timestamp, a period and the exact request bytes with HMAC-SHA256. Identical authenticated retries return 200 without applying payment twice.
+
+## Dispatch
+
+The outbox relay polls PostgreSQL every 150 ms and submits batches to the tomato-dispatch queue. Repeated tasks recheck the current locked order. Every two seconds a recovery sweep resubmits stranded READY orders and overdue offers. Each offer reserves one slot for 30 seconds. The worker prefers untried online riders within DISPATCH_RADIUS_KM (default 5), in distance order, skipping busy or locked riders. When all available riders have been tried, the least recently offered rider is eligible again.
+
+Poll GET /api/riders/{id}/offers with the rider bearer token and POST /api/riders/{id}/offers/{offerId}/accept. Acceptance checks presence and the database clock after locking. Success converts one reservation to an active assignment without changing READY. Repeated or late acceptance returns 409. Expiry releases the reservation before the next assignment attempt. Delivery and cancellation release capacity.
+
+Run `python3 scripts/journey.py --expiry` with the same environment as the checkout test to wait through an actual expiry, reject the original offer and complete delivery with the second rider.

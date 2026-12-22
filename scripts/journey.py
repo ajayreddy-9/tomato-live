@@ -34,7 +34,7 @@ if "--disabled" in sys.argv:
     print("Evaluation hook disabled")
     sys.exit()
 
-point = {"lat": 17.42, "lng": 78.45}
+point = {"lat": 17.42, "lng": 70 + uuid.uuid4().int % 100000 / 10000}
 call("/eval/actors", {}, expected=400)
 actors = call("/eval/actors", dict(riders=2, restaurants=1, customers=2,
                                     near=point, rider_capacity=2))
@@ -46,6 +46,7 @@ shop = actors["restaurants"][0]
 location = f"/riders/{rider['id']}/location"
 call(location, point, other, 403)
 call(location, point, rider, 204)
+call(f"/riders/{other['id']}/location", dict(lat=17.425, lng=point["lng"]), other, 204)
 order = dict(restaurant_id=shop["id"], delivery_address=point, total=12500)
 key = {"Idempotency-Key": str(uuid.uuid4())}
 placed = call("/orders", order, customer, 201, **key)
@@ -61,3 +62,35 @@ for status in ("ACCEPTED", "READY"):
     call(path + "/status", dict(status=status), shop)
 assert call(path, actor=customer)["status"] == "READY"
 print("Customer checkout through READY passed")
+
+
+def offers_url(person):
+    return f"/riders/{person['id']}/offers"
+
+
+def wait_offer(person, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        offers = call(offers_url(person), actor=person)["offers"]
+        for offer in offers:
+            if offer["order_id"] == placed["id"]:
+                return offers_url(person) + "/" + offer["offer_id"] + "/accept"
+        time.sleep(0.25)
+    raise AssertionError("Timed out waiting for dispatch")
+
+
+call(offers_url(rider), actor=other, expected=403)
+accept = wait_offer(rider, 8)
+if "--expiry" in sys.argv:
+    start = time.monotonic()
+    next_accept = wait_offer(other, 38)
+    print("Redispatched after %.2f seconds" % (time.monotonic() - start))
+    call(accept, {}, rider, 409)
+    rider, accept = other, next_accept
+assigned = call(accept, {}, rider)
+assert assigned["assigned_rider_id"] == rider["id"]
+call(accept, {}, rider, 409)
+for status in ("PICKED_UP", "DELIVERED"):
+    call(path + "/status", dict(status=status), rider)
+assert call(path, actor=customer)["status"] == "DELIVERED"
+print("Dispatch through delivery passed")

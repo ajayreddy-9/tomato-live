@@ -2,11 +2,13 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 )
 
 type Config struct {
+	RadiusKM                                 float64
 	JWTSecret, WebhookSecret                 string
 	Mode, Address, DatabaseURL, RedisAddress string
 	Eval                                     bool
@@ -39,6 +41,14 @@ func Load() (Config, error) {
 	c.WebhookSecret = os.Getenv("WEBHOOK_SECRET")
 	if len(c.JWTSecret) < 32 || c.WebhookSecret == "" || c.JWTSecret == c.WebhookSecret {
 		return Config{}, fmt.Errorf("require distinct JWT_SECRET (32+ bytes) and WEBHOOK_SECRET")
+	}
+	c.RadiusKM = 5
+	if raw := os.Getenv("DISPATCH_RADIUS_KM"); raw != "" {
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil || !(value > 0) || math.IsInf(value, 0) {
+			return Config{}, fmt.Errorf("invalid DISPATCH_RADIUS_KM")
+		}
+		c.RadiusKM = value
 	}
 	return c, nil
 }

@@ -15,6 +15,7 @@ import (
 	migrate "tomato-live/db"
 	"tomato-live/internal/auth"
 	"tomato-live/internal/config"
+	"tomato-live/internal/dispatch"
 	"tomato-live/internal/eval"
 	"tomato-live/internal/observability"
 	"tomato-live/internal/orders"
@@ -34,9 +35,6 @@ func run() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
-	}
-	if cfg.Mode == "worker" {
-		return errors.New("worker-only mode requires the upcoming dispatch module")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -58,6 +56,19 @@ func run() error {
 		return err
 	}
 	locations := riders.NewStore(cache)
+	offers := dispatch.New(db, locations, cfg.RadiusKM)
+	if cfg.Mode != "api" {
+		shutdown, err := offers.Start(ctx, cfg.RedisAddress)
+		if err != nil {
+			return err
+		}
+		defer shutdown()
+		if cfg.Mode == "worker" {
+			<-ctx.Done()
+			return nil
+		}
+	}
+	dispatch.Register(router, offers, tokens)
 	orders.Register(router, db, tokens)
 	payments.Register(router, db, []byte(cfg.WebhookSecret))
 	riders.Register(router, locations, tokens)

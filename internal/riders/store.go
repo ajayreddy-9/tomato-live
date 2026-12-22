@@ -77,3 +77,8 @@ func (s *Store) Nearby(ctx context.Context, lat, lng, radiusKM float64) ([]Candi
 	}
 	return result, nil
 }
+
+func (s *Store) Online(ctx context.Context, id string) (bool, error) {
+	n, err := s.client.Exists(ctx, s.prefix+"rider:"+id+":online").Result()
+	return n == 1, err
+}

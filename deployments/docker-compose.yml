@@ -4,7 +4,8 @@ services:
       context: ..
       dockerfile: deployments/Dockerfile
     environment:
-      RUN_MODE: api
+      RUN_MODE: all
+      DISPATCH_RADIUS_KM: ${DISPATCH_RADIUS_KM:-5}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set WEBHOOK_SECRET}
       ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-false}
