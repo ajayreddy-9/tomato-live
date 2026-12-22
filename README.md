@@ -4,7 +4,49 @@ Go backend for order dispatch and live tracking. PostgreSQL stores order and ass
 
 [Live API documentation](https://api-production-59e4d11e.up.railway.app/docs) · [OpenAPI JSON](https://api-production-59e4d11e.up.railway.app/openapi.json) · [Readiness](https://api-production-59e4d11e.up.railway.app/readyz) · [Load test results](docs/performance.md)
 
-The live environment is for synthetic assessment data only. Create actors with POST /api/eval/actors, place an order with a customer token and an Idempotency-Key, submit a signed payment, then use the restaurant token to mark the order ACCEPTED and READY. Poll rider offers, accept one and mark the order PICKED_UP and DELIVERED with that rider's token. The customer can stream updates or ask about the same order throughout the journey.
+## Evaluate the API
+
+Use synthetic data only. Set the base URL and create a customer, restaurant and two nearby riders. The response contains bearer tokens. Keep them private.
+
+```sh
+BASE=https://api-production-59e4d11e.up.railway.app
+curl -fsS "$BASE/api/eval/actors" -H 'Content-Type: application/json' \
+  -d '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":17.42,"lng":78.45},"rider_capacity":2}'
+```
+
+Use the returned customer token and restaurant ID as CUSTOMER_TOKEN and RESTAURANT_ID. Reuse the same key and payload to retry a checkout.
+
+```sh
+curl -fsS "$BASE/api/orders" -H "Authorization: Bearer $CUSTOMER_TOKEN" \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: checkout-001' \
+  -d "{\"restaurant_id\":\"$RESTAURANT_ID\",\"total\":12500,\"delivery_address\":{\"lat\":17.44,\"lng\":78.45}}"
+```
+
+| Step | Caller | Request |
+|---|---|---|
+| Confirm payment | Mock provider | POST /api/payments/webhook with the exact order total and signed raw body. See [working example](scripts/journey.py). |
+| Prepare | Restaurant | POST /api/orders/{id}/status with `{"status":"ACCEPTED"}`, then READY. Payment alone leaves the order PLACED. |
+| Track | Customer | GET /api/orders/{id}/track with a bearer header. Use a streaming client such as curl -N. |
+| Stay online | Rider | POST /api/riders/{id}/location with lat and lng every five seconds. Presence expires after 60 seconds. |
+| Claim | Rider | GET /api/riders/{id}/offers, then POST /api/riders/{id}/offers/{offerId}/accept within 30 seconds. |
+| Complete | Assigned rider | POST the order status PICKED_UP, then DELIVERED. |
+| Verify | Customer | GET /api/orders/{id} or POST /api/support/ask with order_id and question. |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Client --> API[Go API]
+    API --> DB[(PostgreSQL)]
+    DB -->|Outbox relay| Queue[Asynq on Redis]
+    Queue --> Worker[Dispatch worker]
+    Worker -->|Reserve or release slots| DB
+    Worker -->|Nearest online riders| Geo[Redis GEO]
+    API -->|Location updates| Geo
+    API --> Events[Redis Pub/Sub]
+    Events --> SSE[Tracking gateway]
+    SSE -->|Status, location and ETA| Client
+```
 
 ## Local stack
 
