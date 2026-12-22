@@ -1,9 +1,914 @@
 {
   "openapi": "3.0.3",
-  "info": {"title": "Tomato Live", "version": "0.1.0", "description": "Foundation endpoints only."},
+  "info": {
+    "title": "Tomato Live",
+    "version": "0.2.0",
+    "description": "API contract. Operations marked Planned are not yet served."
+  },
   "paths": {
-    "/healthz": {"get":{"summary":"Check HTTP liveness","responses":{"200":{"description":"Running"}}}},
-    "/readyz": {"get":{"summary":"Check PostgreSQL and Redis","responses":{"200":{"description":"Ready"},"503":{"description":"Dependency unavailable"}}}},
-    "/metrics": {"get":{"summary":"Scrape Prometheus metrics","responses":{"200":{"description":"Runtime metrics"}}}}
+    "/healthz": {
+      "get": {
+        "summary": "Check HTTP liveness",
+        "responses": {
+          "200": {
+            "description": "Running"
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "summary": "Check PostgreSQL and Redis",
+        "responses": {
+          "200": {
+            "description": "Ready"
+          },
+          "503": {
+            "description": "Dependency unavailable"
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Scrape Prometheus metrics",
+        "responses": {
+          "200": {
+            "description": "Runtime metrics"
+          }
+        }
+      }
+    },
+    "/api/eval/actors": {
+      "post": {
+        "summary": "Seed nearby actors when enabled. Otherwise return 404.",
+        "tags": [
+          "Planned"
+        ],
+        "security": [],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Actors"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 invalid credentials, 403 forbidden, 404 missing or hidden, 409 conflict, 503 unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Seed"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders": {
+      "post": {
+        "summary": "Customer checkout in minor units. Same key and input replay the original response.",
+        "tags": [
+          "Planned"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 invalid credentials, 403 forbidden, 404 missing or hidden, 409 conflict, 503 unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Create"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders/{id}": {
+      "get": {
+        "summary": "Read an authorized order",
+        "tags": [
+          "Planned"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 invalid credentials, 403 forbidden, 404 missing or hidden, 409 conflict, 503 unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders/{id}/status": {
+      "post": {
+        "summary": "Restaurant accepts paid orders and marks ready. Assigned rider picks up and delivers. Cancellation only before pickup.",
+        "tags": [
+          "Planned"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 invalid credentials, 403 forbidden, 404 missing or hidden, 409 conflict, 503 unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Update"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orders/{id}/track": {
+      "get": {
+        "summary": "Customer SSE. Initial Tracking snapshot, then updates and 15-second heartbeats.",
+        "tags": [
+          "Planned"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "data: {\"status\":\"READY\",\"rider_lat\":null,\"rider_lng\":null,\"eta_seconds\":null}\n\n"
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 invalid credentials, 403 forbidden, 404 missing or hidden, 409 conflict, 503 unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/riders/{id}/location": {
+      "post": {
+        "summary": "Rider ping every 5 seconds. Offline after 60 seconds.",
+        "tags": [
+          "Planned"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "400 invalid input, 401 invalid credentials, 403 forbidden, 404 missing or hidden, 409 conflict, 503 unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Point"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/riders/{id}/offers": {
+      "get": {
+        "summary": "List own unexpired pending offers",
+        "tags": [
+          "Planned"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Offers"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 invalid credentials, 403 forbidden, 404 missing or hidden, 409 conflict, 503 unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/riders/{id}/offers/{offerId}/accept": {
+      "post": {
+        "summary": "Accept own offer before 30 seconds. Conflicts return 409.",
+        "tags": [
+          "Planned"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "offerId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 invalid credentials, 403 forbidden, 404 missing or hidden, 409 conflict, 503 unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payments/webhook": {
+      "post": {
+        "summary": "Verify t=<seconds>,v1=<hex HMAC-SHA256 over t.rawBody>. Reject timestamps outside 300 seconds. Acknowledge identical retries once paid.",
+        "tags": [
+          "Planned"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Signature",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "default": {
+            "description": "400 invalid input, 401 invalid credentials, 403 forbidden, 404 missing or hidden, 409 conflict, 503 unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Payment"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/support/ask": {
+      "post": {
+        "summary": "Ask about your order or delay using verified order data",
+        "tags": [
+          "Planned"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Answer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "400 invalid input, 401 invalid credentials, 403 forbidden, 404 missing or hidden, 409 conflict, 503 unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Question"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "Point": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "minimum": -85.05112878,
+            "maximum": 85.05112878
+          },
+          "lng": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          }
+        },
+        "required": [
+          "lat",
+          "lng"
+        ]
+      },
+      "Status": {
+        "type": "string",
+        "enum": [
+          "PLACED",
+          "ACCEPTED",
+          "READY",
+          "PICKED_UP",
+          "DELIVERED",
+          "CANCELLED"
+        ]
+      },
+      "Order": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 1,
+            "format": "int64"
+          },
+          "customer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "restaurant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "assigned_rider_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payment_status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "SUCCEEDED"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "total"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "nullable": true,
+                "type": "object"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "details"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Actor": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "token"
+        ]
+      },
+      "Rider": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "token": {
+            "type": "string"
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "token",
+          "capacity"
+        ]
+      },
+      "Actors": {
+        "type": "object",
+        "properties": {
+          "riders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Rider"
+            }
+          },
+          "restaurants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Actor"
+            }
+          },
+          "customers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Actor"
+            }
+          }
+        },
+        "required": [
+          "riders",
+          "restaurants",
+          "customers"
+        ]
+      },
+      "Seed": {
+        "type": "object",
+        "properties": {
+          "riders": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "restaurants": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "customers": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "near": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "rider_capacity": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "riders",
+          "restaurants",
+          "customers",
+          "near",
+          "rider_capacity"
+        ]
+      },
+      "Create": {
+        "type": "object",
+        "properties": {
+          "restaurant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 1,
+            "format": "int64"
+          },
+          "delivery_address": {
+            "$ref": "#/components/schemas/Point"
+          }
+        },
+        "required": [
+          "restaurant_id",
+          "total",
+          "delivery_address"
+        ]
+      },
+      "Update": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "Offer": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "offer_id",
+          "order_id"
+        ]
+      },
+      "Offers": {
+        "type": "object",
+        "properties": {
+          "offers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Offer"
+            }
+          }
+        },
+        "required": [
+          "offers"
+        ]
+      },
+      "Payment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "payment.succeeded"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "amount": {
+                "type": "integer",
+                "minimum": 1,
+                "format": "int64"
+              }
+            },
+            "required": [
+              "order_id",
+              "amount"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "data"
+        ]
+      },
+      "Question": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "question": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "order_id",
+          "question"
+        ]
+      },
+      "Answer": {
+        "type": "object",
+        "properties": {
+          "answer": {
+            "type": "string"
+          },
+          "order_status": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "delay_reason": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "PAYMENT_PENDING",
+              "KITCHEN_DELAY",
+              "DISPATCH_STALL",
+              "RIDER_OFFLINE",
+              "PICKUP_DELAY",
+              "UNKNOWN"
+            ]
+          },
+          "grounded_facts": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "answer",
+          "order_status",
+          "delay_reason",
+          "grounded_facts"
+        ]
+      },
+      "Tracking": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "rider_lat": {
+            "type": "number",
+            "nullable": true
+          },
+          "rider_lng": {
+            "type": "number",
+            "nullable": true
+          },
+          "eta_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          }
+        },
+        "required": [
+          "status",
+          "rider_lat",
+          "rider_lng",
+          "eta_seconds"
+        ]
+      }
+    }
   }
 }

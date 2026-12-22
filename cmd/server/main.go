@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	migrate "tomato-live/db"
 	"tomato-live/internal/config"
 	"tomato-live/internal/observability"
 )
@@ -39,6 +40,11 @@ func run() error {
 		return errors.New("invalid database configuration")
 	}
 	defer db.Close()
+	startup, cancelStartup := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelStartup()
+	if err := migrate.Migrate(startup, db); err != nil {
+		return errors.New("database migration failed")
+	}
 	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddress})
 	defer cache.Close()
 	router := observability.Router(db.Ping, func(ctx context.Context) error { return cache.Ping(ctx).Err() })
