@@ -30,7 +30,8 @@ local now = redis.call('TIME')
 redis.call('GEOADD', KEYS[1], ARGV[3], ARGV[2], ARGV[1])
 redis.call('HSET', KEYS[2], 'lat', ARGV[2], 'lng', ARGV[3],
            'last_seen_ms', now[1]*1000 + math.floor(now[2]/1000))
-return redis.call('SET', KEYS[3], '1', 'EX', 60)
+redis.call('SET', KEYS[3], '1', 'EX', 60)
+return redis.call('PUBLISH', KEYS[4], 'changed')
 `)
 
 func (s *Store) Update(ctx context.Context, riderID string, lat, lng float64) error {
@@ -38,7 +39,7 @@ func (s *Store) Update(ctx context.Context, riderID string, lat, lng float64) er
 		return errors.New("invalid rider location")
 	}
 	base := s.prefix + "rider:" + riderID
-	keys := []string{s.prefix + "geo:riders", base + ":location", base + ":online"}
+	keys := []string{s.prefix + "geo:riders", base + ":location", base + ":online", base + ":track"}
 	return update.Run(ctx, s.client, keys, riderID, lat, lng).Err()
 }
 

@@ -47,7 +47,8 @@ location = f"/riders/{rider['id']}/location"
 call(location, point, other, 403)
 call(location, point, rider, 204)
 call(f"/riders/{other['id']}/location", dict(lat=17.425, lng=point["lng"]), other, 204)
-order = dict(restaurant_id=shop["id"], delivery_address=point, total=12500)
+drop = dict(lat=17.44, lng=point["lng"])
+order = dict(restaurant_id=shop["id"], delivery_address=drop, total=12500)
 key = {"Idempotency-Key": str(uuid.uuid4())}
 placed = call("/orders", order, customer, 201, **key)
 assert placed == call("/orders", order, customer, 201, **key)
@@ -87,10 +88,49 @@ if "--expiry" in sys.argv:
     print("Redispatched after %.2f seconds" % (time.monotonic() - start))
     call(accept, {}, rider, 409)
     rider, accept = other, next_accept
+track = path + "/track"
+call(track, expected=401)
+call(track, actor=stranger, expected=404)
+call(track, actor=rider, expected=403)
+
+
+def connect():
+    req = request.Request("http://127.0.0.1:8080/api" + track,
+                          headers={"Authorization": "Bearer " + customer["token"]})
+    stream = request.urlopen(req, timeout=5)
+    assert stream.headers.get_content_type() == "text/event-stream"
+    return stream
+
+
+def snapshot(stream, status):
+    for line in stream:
+        if line.startswith(b"data: "):
+            data = json.loads(line[6:])
+            assert data["status"] == status, data
+            return data
+    raise AssertionError("Stream closed early")
+
+
+stream = connect()
+assert snapshot(stream, "READY")["eta_seconds"] is None
 assigned = call(accept, {}, rider)
+assert snapshot(stream, "READY")["eta_seconds"] > 0
 assert assigned["assigned_rider_id"] == rider["id"]
 call(accept, {}, rider, 409)
-for status in ("PICKED_UP", "DELIVERED"):
-    call(path + "/status", dict(status=status), rider)
+call(path + "/status", dict(status="PICKED_UP"), rider)
+picked = snapshot(stream, "PICKED_UP")
+move = dict(lat=17.435, lng=point["lng"])
+call(f"/riders/{rider['id']}/location", move, rider, 204)
+moving = snapshot(stream, "PICKED_UP")
+assert moving["rider_lat"] == move["lat"]
+assert 0 < moving["eta_seconds"] < picked["eta_seconds"]
+stream.close()
+with connect() as resumed:
+    assert snapshot(resumed, "PICKED_UP") == moving
+    call(path + "/status", dict(status="DELIVERED"), rider)
+    final = snapshot(resumed, "DELIVERED")
+    assert final["eta_seconds"] == 0 and final["rider_lat"] is None
+    assert not resumed.read().strip()
+print("Tracking, ETA, authorization and reconnect passed")
 assert call(path, actor=customer)["status"] == "DELIVERED"
 print("Dispatch through delivery passed")

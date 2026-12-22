@@ -94,3 +94,20 @@ The outbox relay polls PostgreSQL every 150 ms and submits batches to the tomato
 Poll GET /api/riders/{id}/offers with the rider bearer token and POST /api/riders/{id}/offers/{offerId}/accept. Acceptance checks presence and the database clock after locking. Success converts one reservation to an active assignment without changing READY. Repeated or late acceptance returns 409. Expiry releases the reservation before the next assignment attempt. Delivery and cancellation release capacity.
 
 Run `python3 scripts/journey.py --expiry` with the same environment as the checkout test to wait through an actual expiry, reject the original offer and complete delivery with the second rider.
+
+## Live tracking
+
+Only the owning customer may subscribe. Use a streaming HTTP client with a bearer header. In a browser, use streaming fetch so the token stays out of the URL.
+
+```sh
+curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" \
+  "http://localhost:8080/api/orders/$ORDER_ID/track"
+```
+
+The first SSE data frame is a snapshot. Each later data frame replaces it. Redis Pub/Sub signals assignment, location and lifecycle updates. A 15-second heartbeat refreshes the source state to recover missed notifications. On disconnect, reconnect for a current snapshot. Historical events are not replayed. The stream closes at token expiry, cancellation or delivery. Proxies must disable buffering for this route.
+
+```json
+{"status":"PICKED_UP","rider_lat":17.435,"rider_lng":78.45,"eta_seconds":126}
+```
+
+ETA uses Haversine distance via the restaurant before pickup and directly to the destination afterward. The estimate assumes 20 km/h, multiplies distance by 1.25 for road detours and adds 90 seconds before pickup for handoff. It does not model traffic. Unassigned, offline and cancelled orders have null coordinates and ETA. Delivery clears coordinates and returns zero seconds. Monitor open streams via tomato_tracking_streams at /metrics.

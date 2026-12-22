@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -28,8 +29,10 @@ type checkout struct {
 var uuid = regexp.MustCompile("^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$")
 var invalid = errors.New("invalid request")
 
-func Register(r chi.Router, pool *pgxpool.Pool, tokens *auth.Tokens) {
-	s := store{pool}
+type Listener interface{ Changed(context.Context, string) }
+
+func Register(r chi.Router, pool *pgxpool.Pool, tokens *auth.Tokens, listeners ...Listener) {
+	s := store{pool, listeners}
 	routes := r.With(tokens.Require)
 	routes.Post("/api/orders", s.create)
 	routes.Get("/api/orders/{id}", s.get)
@@ -108,6 +111,11 @@ func (s store) change(w http.ResponseWriter, r *http.Request) {
 	}
 	p, _ := auth.FromContext(r.Context())
 	o, err := s.Apply(r.Context(), id, p, body.Status)
+	if err == nil {
+		for _, l := range s.listeners {
+			l.Changed(r.Context(), o.ID)
+		}
+	}
 	respond(w, 200, o, err)
 }
 

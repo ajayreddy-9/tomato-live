@@ -47,13 +47,17 @@ func (t *Tokens) Issue(p Principal, ttl time.Duration) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString(t.secret)
 }
 func (t *Tokens) Verify(raw string) (Principal, error) {
+	p, _, err := t.verify(raw)
+	return p, err
+}
+func (t *Tokens) verify(raw string) (Principal, time.Time, error) {
 	var c claims
 	token, err := jwt.ParseWithClaims(raw, &c, func(*jwt.Token) (any, error) { return t.secret, nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(), jwt.WithIssuer("tomato-live"))
 	p := Principal{c.Subject, c.Role}
 	if err != nil || !token.Valid || !p.valid() {
-		return Principal{}, ErrInvalid
+		return Principal{}, time.Time{}, ErrInvalid
 	}
-	return p, nil
+	return p, c.ExpiresAt.Time, nil
 }
 
 type key struct{}
@@ -66,8 +70,10 @@ func (t *Tokens) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Fields(r.Header.Get("Authorization"))
 		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
-			if p, err := t.Verify(parts[1]); err == nil {
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), key{}, p)))
+			if p, expires, err := t.verify(parts[1]); err == nil {
+				ctx, cancel := context.WithDeadline(r.Context(), expires)
+				defer cancel()
+				next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, key{}, p)))
 				return
 			}
 		}

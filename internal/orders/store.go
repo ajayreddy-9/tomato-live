@@ -11,7 +11,10 @@ import (
 	"tomato-live/internal/auth"
 )
 
-type store struct{ pool *pgxpool.Pool }
+type store struct {
+	pool      *pgxpool.Pool
+	listeners []Listener
+}
 
 func (s store) insert(ctx context.Context, customer, key string, c checkout, hash []byte) (json.RawMessage, error) {
 	var body json.RawMessage

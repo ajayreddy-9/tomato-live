@@ -16,7 +16,7 @@ type Offers interface {
 	Accept(context.Context, string, string) (orders.Order, error)
 }
 
-func Register(r chi.Router, s Offers, tokens *auth.Tokens) {
+func Register(r chi.Router, s Offers, tokens *auth.Tokens, listeners ...orders.Listener) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -45,7 +45,14 @@ func Register(r chi.Router, s Offers, tokens *auth.Tokens) {
 				fail(400, "INVALID_OFFER")
 				return
 			}
-			result, err = s.Accept(r.Context(), p.ID, id)
+			var o orders.Order
+			o, err = s.Accept(r.Context(), p.ID, id)
+			result = o
+			if err == nil {
+				for _, l := range listeners {
+					l.Changed(r.Context(), o.ID)
+				}
+			}
 		}
 		switch {
 		case errors.Is(err, conflict):

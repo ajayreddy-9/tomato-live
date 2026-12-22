@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+	"tomato-live/internal/tracking"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -68,14 +70,16 @@ func run() error {
 			return nil
 		}
 	}
-	dispatch.Register(router, offers, tokens)
-	orders.Register(router, db, tokens)
+	gateway := tracking.Gateway{Routes: tracking.Postgres{Pool: db}, Cache: cache}
+	gateway.Register(router, tokens)
+	dispatch.Register(router, offers, tokens, gateway)
+	orders.Register(router, db, tokens, gateway)
 	payments.Register(router, db, []byte(cfg.WebhookSecret))
 	riders.Register(router, locations, tokens)
 	if cfg.Eval {
 		eval.Register(router, db, tokens, locations)
 	}
-	srv := http.Server{Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
+	srv := http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
 	slog.Info("starting HTTP server", "address", cfg.Address)
