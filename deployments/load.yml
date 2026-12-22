@@ -1,0 +1,33 @@
+services:
+  api:
+    image: ${LOAD_IMAGE:-deployments-api:latest}
+    environment:
+      RUN_MODE: all
+      JWT_SECRET: ${JWT_SECRET:?}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?}
+      ENABLE_EVAL_HOOKS: "true"
+      DATABASE_URL: postgres://tomato:local_only@postgres:5432/tomato?sslmode=disable
+      REDIS_ADDR: redis:6379
+    ports: ["127.0.0.1::8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: local_only
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30

@@ -1,0 +1,18 @@
+name: Dispatch load tests
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  simulate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LOAD_IMAGE: tomato-live:load
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: docker build -t "$LOAD_IMAGE" -f deployments/Dockerfile .
+      - run: ./scripts/load.sh -orders 200 -window 5s
+      - run: ./scripts/load.sh -orders 300 -window 120s

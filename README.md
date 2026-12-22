@@ -127,3 +127,20 @@ Optionally set GEMINI_API_KEY in the private environment and restart the API. GE
 Gemini selects get_order_snapshot or get_delay_diagnostics. The server binds each tool to the authenticated order, reads current facts and renders the answer in Go. Free-form model output is discarded. Missing credentials, provider errors, invalid tool calls and the three-second deadline use local intent matching. Inspect grounded_facts.source for gemini or fallback. Inaccessible orders return 404 before any provider request.
 
 Operations can inspect tomato_support_answers_total by reason and source. These counts measure questions answered, not unique orders. Signals include pending payment, 20 minutes since acceptance without READY, 60 seconds waiting for assignment or an expired offer, missing rider presence, and 10 minutes assigned without pickup. NONE means no confirmed delay signal. These rules do not establish a promised delivery time or infer traffic conditions.
+
+## Dispatch load tests
+
+From the repository root, build a dedicated image and run either profile. Requires Go, Docker Compose and OpenSSL. The manual GitHub Actions workflow **Dispatch load tests** runs both profiles.
+
+```sh
+export LOAD_IMAGE=tomato-live:load
+docker build -t "$LOAD_IMAGE" -f deployments/Dockerfile .
+./scripts/load.sh -orders 200 -window 5s
+./scripts/load.sh -orders 300 -window 120s
+```
+
+Each run starts a separate Compose project with a random loopback port, disposable PostgreSQL and Redis storage, new credentials and no model key. The shell wrapper removes its test containers on exit. To run the Go client alone, set WEBHOOK_SECRET and use `go run ./scripts/simulate.go -base http://127.0.0.1:8080` against a fresh evaluation server. This writes orders and requires enabled test hooks.
+
+The client uses 100 riders with capacity two, ten co-located restaurants and one customer per order. Riders move on circular paths, send a location every five seconds and poll for offers every 500 ms. They accept immediately, pick up, and simulate delivery after ten seconds. The release window controls order starts. The run continues until delivery or timeout. This exercises dispatch and capacity turnover, not realistic travel times, SSE fan-out or model throughput.
+
+The client checks each accepted order and tracks active assignments. A test-only PostgreSQL trigger records every committed rider counter update. SQL verifies capacity, zero residual reservations, and exactly one accepted offer matching each delivered order. First-offer latency uses the first dispatch outbox timestamp through the first persisted offer. Client acceptance latency runs from the READY request to the acceptance response and includes polling time. See [local measurements](docs/performance.md).
