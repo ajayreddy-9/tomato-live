@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	"tomato-live/internal/support"
 	"tomato-live/internal/tracking"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -72,6 +73,11 @@ func run() error {
 	}
 	gateway := tracking.Gateway{Routes: tracking.Postgres{Pool: db}, Cache: cache}
 	gateway.Register(router, tokens)
+	model, err := support.NewGemini(ctx, cfg.GeminiKey, cfg.GeminiModel)
+	if err != nil {
+		slog.Warn("Gemini unavailable, using local support tools")
+	}
+	support.Register(router, tokens, support.Service{Orders: support.Postgres{Pool: db}, Tracking: gateway, Model: model})
 	dispatch.Register(router, offers, tokens, gateway)
 	orders.Register(router, db, tokens, gateway)
 	payments.Register(router, db, []byte(cfg.WebhookSecret))

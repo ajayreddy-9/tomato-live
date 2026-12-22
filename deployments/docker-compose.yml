@@ -5,6 +5,8 @@ services:
       dockerfile: deployments/Dockerfile
     environment:
       RUN_MODE: all
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
       DISPATCH_RADIUS_KM: ${DISPATCH_RADIUS_KM:-5}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set WEBHOOK_SECRET}

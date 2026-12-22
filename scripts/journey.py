@@ -54,6 +54,18 @@ placed = call("/orders", order, customer, 201, **key)
 assert placed == call("/orders", order, customer, 201, **key)
 path = "/orders/" + placed["id"]
 call(path, actor=stranger, expected=404)
+
+
+def ask(question, actor=customer, expected=200):
+    return call("/support/ask", dict(order_id=placed["id"], question=question), actor, expected)
+
+
+ask("Where is my order?", stranger, 404)
+ask("Where is my order?", rider, 403)
+call("/support/ask", dict(order_id=str(uuid.uuid4()), question="Where?"), customer, 404)
+pending = ask("Why is it late?")
+assert pending["order_status"] == "PLACED"
+assert pending["delay_reason"] == "PAYMENT_PENDING"
 call(path + "/status", dict(status="ACCEPTED"), shop, 409)
 event = dict(id=str(uuid.uuid4()), type="payment.succeeded",
              data=dict(order_id=placed["id"], amount=12500))
@@ -124,6 +136,10 @@ call(f"/riders/{rider['id']}/location", move, rider, 204)
 moving = snapshot(stream, "PICKED_UP")
 assert moving["rider_lat"] == move["lat"]
 assert 0 < moving["eta_seconds"] < picked["eta_seconds"]
+answer = ask("Where is my order?")
+assert answer["order_status"] == "PICKED_UP"
+assert answer["grounded_facts"]["eta_seconds"] == moving["eta_seconds"]
+assert answer["grounded_facts"]["rider_lat"] == moving["rider_lat"]
 stream.close()
 with connect() as resumed:
     assert snapshot(resumed, "PICKED_UP") == moving
@@ -133,4 +149,7 @@ with connect() as resumed:
     assert not resumed.read().strip()
 print("Tracking, ETA, authorization and reconnect passed")
 assert call(path, actor=customer)["status"] == "DELIVERED"
-print("Dispatch through delivery passed")
+done = ask("Where is my order?")
+assert done["order_status"] == "DELIVERED"
+assert done["grounded_facts"]["eta_seconds"] == 0
+print("Dispatch, delivery and grounded support passed")

@@ -8,6 +8,7 @@ import (
 )
 
 type Config struct {
+	GeminiKey, GeminiModel                   string
 	RadiusKM                                 float64
 	JWTSecret, WebhookSecret                 string
 	Mode, Address, DatabaseURL, RedisAddress string
@@ -49,6 +50,11 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("invalid DISPATCH_RADIUS_KM")
 		}
 		c.RadiusKM = value
+	}
+	c.GeminiKey = os.Getenv("GEMINI_API_KEY")
+	c.GeminiModel = os.Getenv("GEMINI_MODEL")
+	if c.GeminiModel == "" {
+		c.GeminiModel = "gemini-3.1-flash-lite"
 	}
 	return c, nil
 }

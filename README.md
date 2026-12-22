@@ -13,7 +13,7 @@ docker-compose --env-file .env -f deployments/docker-compose.yml up -d --build -
 
 Use `docker compose` in place of `docker-compose` if using the Docker CLI plugin. All published ports bind to loopback. The Compose credentials are for local development only.
 
-[Swagger UI](http://localhost:8080/docs) loads assets from jsDelivr. [OpenAPI JSON](http://localhost:8080/openapi.json) works offline. Operations marked Planned describe the proposed evaluator contract and are not yet served.
+[Swagger UI](http://localhost:8080/docs) loads assets from jsDelivr. [OpenAPI JSON](http://localhost:8080/openapi.json) works offline.
 
 - `/healthz` checks whether the process can respond.
 - `/readyz` returns 503 if either database cannot respond within the shared two-second budget.
@@ -111,3 +111,19 @@ The first SSE data frame is a snapshot. Each later data frame replaces it. Redis
 ```
 
 ETA uses Haversine distance via the restaurant before pickup and directly to the destination afterward. The estimate assumes 20 km/h, multiplies distance by 1.25 for road detours and adds 90 seconds before pickup for handoff. It does not model traffic. Unassigned, offline and cancelled orders have null coordinates and ETA. Delivery clears coordinates and returns zero seconds. Monitor open streams via tomato_tracking_streams at /metrics.
+
+## Order support
+
+Use the owning customer’s bearer token.
+
+```sh
+curl http://localhost:8080/api/support/ask \
+  -H "Authorization: Bearer $CUSTOMER_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"order_id\":\"$ORDER_ID\",\"question\":\"Why is it late?\"}"
+```
+
+Optionally set GEMINI_API_KEY in the private environment and restart the API. GEMINI_MODEL defaults to gemini-3.1-flash-lite. When enabled, the question text is sent to Gemini. The service does not append order identifiers, coordinates or tokens. Avoid personal data in questions.
+
+Gemini selects get_order_snapshot or get_delay_diagnostics. The server binds each tool to the authenticated order, reads current facts and renders the answer in Go. Free-form model output is discarded. Missing credentials, provider errors, invalid tool calls and the three-second deadline use local intent matching. Inspect grounded_facts.source for gemini or fallback. Inaccessible orders return 404 before any provider request.
+
+Operations can inspect tomato_support_answers_total by reason and source. These counts measure questions answered, not unique orders. Signals include pending payment, 20 minutes since acceptance without READY, 60 seconds waiting for assignment or an expired offer, missing rider presence, and 10 minutes assigned without pickup. NONE means no confirmed delay signal. These rules do not establish a promised delivery time or infer traffic conditions.

@@ -3,7 +3,7 @@
   "info": {
     "title": "Tomato Live",
     "version": "0.2.0",
-    "description": "API contract. Operations marked Planned are not yet served."
+    "description": "Tomato Live order dispatch and tracking API."
   },
   "paths": {
     "/healthz": {
@@ -485,7 +485,7 @@
       "post": {
         "summary": "Ask about your order or delay using verified order data",
         "tags": [
-          "Planned"
+          "Support"
         ],
         "security": [
           {
@@ -842,7 +842,7 @@
           },
           "question": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1, "description": "Up to 1000 UTF-8 bytes."
           }
         },
         "required": [
