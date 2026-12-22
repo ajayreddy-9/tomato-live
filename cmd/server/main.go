@@ -48,10 +48,18 @@ func run() error {
 	defer db.Close()
 	startup, cancelStartup := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelStartup()
+	// A new database may still be initializing when the platform starts the API.
+	for db.Ping(startup) != nil {
+		select {
+		case <-startup.Done():
+			return errors.New("database unavailable at startup")
+		case <-time.After(time.Second):
+		}
+	}
 	if err := migrate.Migrate(startup, db); err != nil {
 		return errors.New("database migration failed")
 	}
-	cache := redis.NewClient(&redis.Options{Addr: cfg.RedisAddress})
+	cache := redis.NewClient(cfg.Redis)
 	defer cache.Close()
 	router := observability.Router(db.Ping, func(ctx context.Context) error { return cache.Ping(ctx).Err() })
 	tokens, err := auth.NewTokens(cfg.JWTSecret)
@@ -61,7 +69,7 @@ func run() error {
 	locations := riders.NewStore(cache)
 	offers := dispatch.New(db, locations, cfg.RadiusKM)
 	if cfg.Mode != "api" {
-		shutdown, err := offers.Start(ctx, cfg.RedisAddress)
+		shutdown, err := offers.Start(ctx, cache)
 		if err != nil {
 			return err
 		}

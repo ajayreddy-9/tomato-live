@@ -8,13 +8,13 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 )
 
 const queue = "tomato-dispatch"
 
-func (s *Store) Start(ctx context.Context, addr string) (func(), error) {
-	opt := asynq.RedisClientOpt{Addr: addr}
-	server := asynq.NewServer(opt, asynq.Config{
+func (s *Store) Start(ctx context.Context, cache redis.UniversalClient) (func(), error) {
+	server := asynq.NewServerFromRedisClient(cache, asynq.Config{
 		Concurrency: 12, Queues: map[string]int{queue: 1},
 		TaskCheckInterval: 150 * time.Millisecond, DelayedTaskCheckInterval: 500 * time.Millisecond,
 		ShutdownTimeout: 10 * time.Second,
@@ -31,7 +31,7 @@ func (s *Store) Start(ctx context.Context, addr string) (func(), error) {
 	if err := server.Start(handler); err != nil {
 		return nil, err
 	}
-	client := asynq.NewClient(opt)
+	client := asynq.NewClientFromRedisClient(cache)
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -55,7 +55,7 @@ func (s *Store) Start(ctx context.Context, addr string) (func(), error) {
 			}
 		}
 	}()
-	return func() { cancel(); <-done; server.Shutdown(); client.Close() }, nil
+	return func() { cancel(); <-done; server.Shutdown() }, nil
 }
 
 type event struct {

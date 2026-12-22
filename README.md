@@ -43,7 +43,7 @@ go vet ./...
 go test -race -cover ./...
 ```
 
-CI also checks formatting, builds the container and runs the smoke script against both dependencies. Deployment automation is pending provider selection.
+CI also checks formatting, builds the container and runs the smoke script against both dependencies. Hosted deployment requires connecting the service to GitHub.
 
 ## Data model
 
@@ -144,3 +144,13 @@ Each run starts a separate Compose project with a random loopback port, disposab
 The client uses 100 riders with capacity two, ten co-located restaurants and one customer per order. Riders move on circular paths, send a location every five seconds and poll for offers every 500 ms. They accept immediately, pick up, and simulate delivery after ten seconds. The release window controls order starts. The run continues until delivery or timeout. This exercises dispatch and capacity turnover, not realistic travel times, SSE fan-out or model throughput.
 
 The client checks each accepted order and tracks active assignments. A test-only PostgreSQL trigger records every committed rider counter update. SQL verifies capacity, zero residual reservations, and exactly one accepted offer matching each delivered order. First-offer latency uses the first dispatch outbox timestamp through the first persisted offer. Client acceptance latency runs from the READY request to the acceptance response and includes polling time. See [local measurements](docs/performance.md).
+
+## Hosted deployment
+
+The root railway.json selects the Dockerfile and probes /readyz before switching traffic. Connect main to the API service and enable **Wait for CI** on the GitHub integration. Run one replica in all mode with persistent PostgreSQL and Redis on the private network. Leave HTTP_ADDR unset to use the platform PORT. Keep the worker running continuously for dispatch.
+
+Set DATABASE_URL and REDIS_URL from the database service references. Use redis:// for a private connection or rediss:// for TLS. REDIS_URL takes precedence over REDIS_ADDR and is shared by the worker, location store and tracking gateway. Use a separate Redis instance per environment.
+
+Set JWT_SECRET to a fresh random secret of at least 32 bytes and WEBHOOK_SECRET to the provider value. Configure GEMINI_API_KEY privately. Enable ENABLE_EVAL_HOOKS only for the assessment environment. Never expose real customer data in that environment.
+
+After deployment check /healthz, /readyz, /docs and /openapi.json over HTTPS. Check tracking through the public proxy for immediate event delivery. For rollback, redeploy the last healthy image only if the database schema remains compatible. Startup applies forward migrations automatically.

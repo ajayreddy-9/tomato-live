@@ -2,21 +2,23 @@ package config
 
 import (
 	"fmt"
+	"github.com/redis/go-redis/v9"
 	"math"
 	"os"
 	"strconv"
 )
 
 type Config struct {
-	GeminiKey, GeminiModel                   string
-	RadiusKM                                 float64
-	JWTSecret, WebhookSecret                 string
-	Mode, Address, DatabaseURL, RedisAddress string
-	Eval                                     bool
+	GeminiKey, GeminiModel     string
+	RadiusKM                   float64
+	JWTSecret, WebhookSecret   string
+	Mode, Address, DatabaseURL string
+	Redis                      *redis.Options
+	Eval                       bool
 }
 
 func Load() (Config, error) {
-	c := Config{Mode: os.Getenv("RUN_MODE"), Address: os.Getenv("HTTP_ADDR"), DatabaseURL: os.Getenv("DATABASE_URL"), RedisAddress: os.Getenv("REDIS_ADDR")}
+	c := Config{Mode: os.Getenv("RUN_MODE"), Address: os.Getenv("HTTP_ADDR"), DatabaseURL: os.Getenv("DATABASE_URL")}
 	if c.Mode == "" {
 		c.Mode = "all"
 	}
@@ -26,10 +28,29 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("invalid RUN_MODE")
 	}
 	if c.Address == "" {
-		c.Address = ":8080"
+		port := os.Getenv("PORT")
+		if port == "" {
+			port = "8080"
+		}
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return Config{}, fmt.Errorf("invalid PORT")
+		}
+		c.Address = ":" + port
 	}
-	if c.DatabaseURL == "" || c.RedisAddress == "" {
-		return Config{}, fmt.Errorf("DATABASE_URL and REDIS_ADDR are required")
+	if c.DatabaseURL == "" {
+		return Config{}, fmt.Errorf("DATABASE_URL required")
+	}
+	if raw := os.Getenv("REDIS_URL"); raw != "" {
+		opts, err := redis.ParseURL(raw)
+		if err != nil || opts.Network != "tcp" {
+			return Config{}, fmt.Errorf("invalid REDIS_URL")
+		}
+		c.Redis = opts
+	} else if addr := os.Getenv("REDIS_ADDR"); addr != "" {
+		c.Redis = &redis.Options{Addr: addr}
+	} else {
+		return Config{}, fmt.Errorf("REDIS_URL or REDIS_ADDR required")
 	}
 	if v := os.Getenv("ENABLE_EVAL_HOOKS"); v != "" {
 		b, err := strconv.ParseBool(v)
