@@ -237,7 +237,7 @@ func (s *Store) selectRider(ctx context.Context, tx pgx.Tx, orderID string, cand
 			continue
 		}
 		if active+reserved == 1 {
-			compatible, err := compatibleBatch(ctx, tx, orderID, c.id)
+			compatible, err := compatibleBatch(ctx, tx, orderID, c.id, false)
 			if err != nil {
 				return "", err
 			}
@@ -251,7 +251,7 @@ func (s *Store) selectRider(ctx context.Context, tx pgx.Tx, orderID string, cand
 }
 
 // compatibleBatch checks the other assigned or reserved order while the caller holds the rider lock.
-func compatibleBatch(ctx context.Context, tx pgx.Tx, orderID, riderID string) (bool, error) {
+func compatibleBatch(ctx context.Context, tx pgx.Tx, orderID, riderID string, allowSolo bool) (bool, error) {
 	var sameRestaurant bool
 	var status string
 	var lat, lng, otherLat, otherLng float64
@@ -263,11 +263,12 @@ func compatibleBatch(ctx context.Context, tx pgx.Tx, orderID, riderID string) (b
           UNION ALL
           SELECT o.restaurant_id,o.status,o.delivery_lat,o.delivery_lng
           FROM dispatch_offers f JOIN orders o ON o.id=f.order_id
-          WHERE f.order_id<>$1 AND f.rider_id=$2 AND f.status='PENDING'
+          WHERE f.order_id<>$1 AND f.rider_id=$2 AND f.status='PENDING' AND f.expires_at>clock_timestamp()
           LIMIT 1
         ) b WHERE a.id=$1`, orderID, riderID).Scan(&sameRestaurant, &status, &lat, &lng, &otherLat, &otherLng)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		// A live offer can be accepted alone while expiry cleanup still owns the other slot.
+		return allowSolo, nil
 	}
 	if err != nil {
 		return false, err
@@ -335,7 +336,7 @@ func (s *Store) Accept(ctx context.Context, riderID, offerID string) (orders.Ord
 			return conflict
 		}
 		if active+reserved == 2 {
-			compatible, err := compatibleBatch(ctx, tx, o.ID, riderID)
+			compatible, err := compatibleBatch(ctx, tx, o.ID, riderID, reserved == 2)
 			if err != nil {
 				return err
 			}

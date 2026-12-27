@@ -130,6 +130,30 @@ func TestDispatchRace(t *testing.T) {
 	if err := s.recoverOrders(ctx); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("expired partner cannot invalidate a live offer", func(t *testing.T) {
+		rider := one("INSERT INTO actors(role) VALUES ('rider') RETURNING id")
+		exec("INSERT INTO riders(id,capacity) VALUES($1,2)", rider)
+		store := New(pool, ranked{{RiderID: rider}}, 5)
+		older, newer := makeOrder(), makeOrder()
+		for _, id := range []string{older, newer} {
+			if err := store.reconcile(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Simulate delayed expiry cleanup and a route that would fail the batch check.
+		exec("UPDATE dispatch_offers SET created_at=now()-interval '31 seconds', expires_at=now() WHERE order_id=$1", older)
+		exec("UPDATE orders SET delivery_lat=18 WHERE id=$1", older)
+		live := one("SELECT id FROM dispatch_offers WHERE order_id=$1", newer)
+		if _, err := store.Accept(ctx, rider, live); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.reconcile(ctx, older); err != nil {
+			t.Fatal(err)
+		}
+		if one("SELECT active_order_count::text||':'||reserved_count FROM riders WHERE id=$1", rider) != "1:0" {
+			t.Fatal("expected one assignment and no reservations after cleanup")
+		}
+	})
 	// A second order can share a rider only while both pickups and drops are compatible.
 	batchRider := one(`INSERT INTO actors(role) VALUES ('rider') RETURNING id`)
 	exec("INSERT INTO riders(id,capacity) VALUES($1,2)", batchRider)
