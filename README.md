@@ -4,7 +4,28 @@ Go backend for order dispatch and live tracking. PostgreSQL stores order and ass
 
 Hosted endpoints (available when the assessment service is running) · [API documentation](https://api-production-59e4d11e.up.railway.app/docs) · [OpenAPI JSON](https://api-production-59e4d11e.up.railway.app/openapi.json) · [Readiness](https://api-production-59e4d11e.up.railway.app/readyz) · [Load test results](docs/performance.md)
 
-## Evaluate the API
+[Architecture, data model and trade-offs](ARCHITECTURE.md) · [Environment template](.env.example)
+
+## Feature status
+
+| Area | Status and verification |
+|---|---|
+| JWT roles, checkout, payment and order transitions | Implemented. The checkout journey covers retries, replay rejection and access checks. |
+| Rider presence, dispatch, SSE and ETA | Implemented. Live tests covered redispatch, delivery and stream reconnection. |
+| Support and delay classification | Implemented. Gemini tool selection and a local fallback use the same order data. |
+| Batching, surge tie-breaking and rate limiting | Implemented. Batching and surge were exercised live. Redis limit enforcement was tested locally. |
+
+## Test logins and API evaluation
+
+Use `POST /api/eval/actors` to issue fresh test credentials. In [Swagger UI](https://api-production-59e4d11e.up.railway.app/docs), choose **Authorize** and paste the returned token for the role you want to test. For curl, use `Authorization: Bearer <token>`. Switch roles between steps.
+
+| Credential in the response | Use |
+|---|---|
+| `customers[0].token` | Create, track and ask about the customer’s order |
+| `restaurants[0].token` | Accept a paid order and mark it ready |
+| `riders[i].token` | Update that rider’s location, inspect offers and complete delivery |
+
+The test hook issues these three roles only. For local setup, `sh scripts/local-env.sh` copies the [example settings](.env.example) and generates private JWT and webhook secrets. Keep the generated file local.
 
 For local evaluation, [start the stack](#local-stack) with `ENABLE_EVAL_HOOKS=true` and set `BASE=http://localhost:8080`. Use synthetic data only. Set the base URL and create a customer, restaurant and two nearby riders. The response contains bearer tokens. Keep them private.
 
@@ -229,3 +250,15 @@ Set DATABASE_URL and REDIS_URL from the database service references. Use redis:/
 Set JWT_SECRET to a fresh random secret of at least 32 bytes and WEBHOOK_SECRET to the provider value. Configure GEMINI_API_KEY privately. Enable ENABLE_EVAL_HOOKS only for the assessment environment. Never expose real customer data in that environment.
 
 After deployment check /healthz, /readyz, /docs and /openapi.json over HTTPS. Check tracking through the public proxy for immediate event delivery. For rollback, redeploy the last healthy image only if the database schema remains compatible. Startup applies forward migrations automatically.
+
+
+## AI usage log
+
+| Stage | AI assistance | Verification |
+|---|---|---|
+| Design | Compared queue, storage and tracking options and reviewed the API contract. | Checked routes, roles and webhook behavior against the brief and OpenAPI. |
+| Implementation | Helped write Go handlers, SQL transactions, dispatch workers, tests and documentation. | Ran Go vet, race tests, PostgreSQL and Redis integration tests, and the checkout journey. |
+| Debugging | Investigated slow dispatch and suggested filtering incompatible riders before locking. | Reran the burst and two-minute profiles and audited assignments and rider counters in PostgreSQL. |
+| Runtime support | Gemini chooses an order lookup or delay diagnostic tool. | Tested live answers against tracking data and tested fallback behavior with simulated provider failures. |
+
+Go code and database constraints enforce payment, order transitions, authorization, dispatch and capacity. The model has no authority to change order state.
