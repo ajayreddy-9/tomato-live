@@ -6,11 +6,13 @@ import (
 	"google.golang.org/genai"
 )
 
+// Gemini selects a support tool using constrained function calling.
 type Gemini struct {
 	client *genai.Client
 	model  string
 }
 
+// NewGemini returns a nil selector for local fallback when no key is configured.
 func NewGemini(ctx context.Context, key, model string) (Selector, error) {
 	if key == "" {
 		return nil, nil
@@ -21,6 +23,8 @@ func NewGemini(ctx context.Context, key, model string) (Selector, error) {
 	}
 	return Gemini{client, model}, nil
 }
+
+// Choose accepts exactly one argument-free tool call.
 func (g Gemini) Choose(ctx context.Context, q string) (string, error) {
 	res, err := g.client.Models.GenerateContent(ctx, g.model, genai.Text(q), &genai.GenerateContentConfig{
 		SystemInstruction: genai.NewContentFromText("Select exactly one read-only tool for the authenticated customer's current order. Never supply arguments, IDs or an answer.", genai.RoleUser),

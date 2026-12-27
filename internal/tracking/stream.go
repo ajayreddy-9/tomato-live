@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
+	"tomato-live/internal/observability"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -21,6 +21,7 @@ import (
 
 var active = promauto.NewGauge(prometheus.GaugeOpts{Name: "tomato_tracking_streams", Help: "Active customer SSE connections."})
 
+// Gateway combines authorized routes with Redis presence and update notifications.
 type Gateway struct {
 	Routes RouteReader
 	Cache  *redis.Client
@@ -28,12 +29,12 @@ type Gateway struct {
 
 func channel(id string) string { return "order:" + id + ":track" }
 
-// Notifications are invalidations only. A missed notification cannot undo a committed write.
+// Changed publishes an order invalidation after commit. Notifications are invalidations only. A missed notification cannot undo a committed write.
 func (g Gateway) Changed(ctx context.Context, id string) {
 	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancel()
 	if err := g.Cache.Publish(ctx, channel(id), "changed").Err(); err != nil {
-		slog.Warn("tracking notification failed")
+		observability.Logger(ctx).Warn("tracking.notification_failed", "order_id", id)
 	}
 }
 
@@ -41,6 +42,7 @@ var current = redis.NewScript(`
 if redis.call('EXISTS',KEYS[1]) == 0 then return {} end
 return redis.call('HMGET',KEYS[2],'lat','lng')`)
 
+// Snapshot returns fresh rider coordinates and an ETA when available.
 func (g Gateway) Snapshot(ctx context.Context, route Route) (Snapshot, error) {
 	if route.Terminal() || route.Rider == "" {
 		return route.Snapshot(nil), nil
@@ -61,6 +63,7 @@ func (g Gateway) Snapshot(ctx context.Context, route Route) (Snapshot, error) {
 	return route.Snapshot(&Point{lat, lng}), nil
 }
 
+// Register mounts the authenticated server-sent events endpoint.
 func (g Gateway) Register(r chi.Router, tokens *auth.Tokens) {
 	r.With(tokens.Require).Get("/api/orders/{id}/track", g.stream)
 }

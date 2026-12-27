@@ -1,8 +1,11 @@
+// Package riders tracks rider presence and proximity in Redis.
 package riders
 
 import (
 	"context"
 	"encoding/json"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"io"
 	"net/http"
 	"regexp"
@@ -15,6 +18,7 @@ type locationWriter interface {
 	Update(context.Context, string, float64, float64) error
 }
 
+// Register mounts location ingestion restricted to the authenticated rider.
 func Register(r chi.Router, store *Store, tokens *auth.Tokens) {
 	r.With(tokens.Require).Post("/api/riders/{id}/location", locationHandler(store))
 }
@@ -42,6 +46,7 @@ func locationHandler(store locationWriter) http.HandlerFunc {
 			writeError(w, 503, "UNAVAILABLE", "Location storage unavailable")
 			return
 		}
+		locationUpdates.Inc()
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -51,3 +56,5 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "message": message, "details": struct{}{}}})
 }
+
+var locationUpdates = promauto.NewCounter(prometheus.CounterOpts{Name: "tomato_rider_location_updates_total", Help: "Successful rider pings."})

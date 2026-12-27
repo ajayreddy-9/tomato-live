@@ -1,3 +1,4 @@
+// Command server runs the HTTP API, dispatch worker or both.
 package main
 
 import (
@@ -27,7 +28,7 @@ import (
 )
 
 func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", "tomato-live"))
 	if err := run(); err != nil {
 		slog.Error("server stopped", "error", err)
 		os.Exit(1)
@@ -35,6 +36,8 @@ func main() {
 }
 
 func run() error {
+	shutdownTracing := observability.Configure()
+	defer shutdownTracing()
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -75,8 +78,18 @@ func run() error {
 		}
 		defer shutdown()
 		if cfg.Mode == "worker" {
-			<-ctx.Done()
-			return nil
+			srv := http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
+			done := make(chan error, 1)
+			go func() { done <- srv.ListenAndServe() }()
+			slog.Info("starting worker health server", "address", cfg.Address)
+			select {
+			case err := <-done:
+				return err
+			case <-ctx.Done():
+				timeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				return srv.Shutdown(timeout)
+			}
 		}
 	}
 	gateway := tracking.Gateway{Routes: tracking.Postgres{Pool: db}, Cache: cache}
@@ -84,6 +97,8 @@ func run() error {
 	model, err := support.NewGemini(ctx, cfg.GeminiKey, cfg.GeminiModel)
 	if err != nil {
 		slog.Warn("Gemini unavailable, using local support tools")
+	} else if model == nil {
+		slog.Info("GEMINI_API_KEY unset, using local support tools")
 	}
 	support.Register(router, tokens, support.Service{Orders: support.Postgres{Pool: db}, Tracking: gateway, Model: model})
 	dispatch.Register(router, offers, tokens, gateway)
@@ -93,7 +108,7 @@ func run() error {
 	if cfg.Eval {
 		eval.Register(router, db, tokens, locations)
 	}
-	srv := http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Addr: cfg.Address, Handler: router, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
+	srv := http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Addr: cfg.Address, Handler: observability.RateLimit(cache, router), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
 	slog.Info("starting HTTP server", "address", cfg.Address)

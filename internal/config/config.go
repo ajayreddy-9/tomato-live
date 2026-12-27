@@ -1,3 +1,4 @@
+// Package config validates runtime settings before opening network connections.
 package config
 
 import (
@@ -8,6 +9,7 @@ import (
 	"strconv"
 )
 
+// Config holds private credentials and runtime settings and must never be logged.
 type Config struct {
 	GeminiKey, GeminiModel     string
 	RadiusKM                   float64
@@ -17,6 +19,7 @@ type Config struct {
 	Eval                       bool
 }
 
+// Load reads environment variables, preferring HTTP_ADDR over PORT and REDIS_URL over REDIS_ADDR.
 func Load() (Config, error) {
 	c := Config{Mode: os.Getenv("RUN_MODE"), Address: os.Getenv("HTTP_ADDR"), DatabaseURL: os.Getenv("DATABASE_URL")}
 	if c.Mode == "" {

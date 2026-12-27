@@ -8,10 +8,13 @@ import (
 	"time"
 )
 
+// Check reports whether a dependency is usable within the supplied deadline.
 type Check func(context.Context) error
 
+// Router installs tracing, health probes, metrics and API documentation.
 func Router(checks ...Check) *chi.Mux {
 	r := chi.NewRouter()
+	r.Use(instrument)
 	r.Get("/docs", docs)
 	r.Get("/openapi.json", schema)
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {

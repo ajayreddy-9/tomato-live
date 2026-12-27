@@ -9,13 +9,16 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// Store maintains positions and expiring presence keys in Redis.
 type Store struct {
 	client *redis.Client
 	prefix string
 }
 
+// NewStore uses the supplied Redis client without taking ownership of it.
 func NewStore(client *redis.Client) *Store { return &Store{client: client} }
 
+// Candidate pairs an online rider with its distance from the search point.
 type Candidate struct {
 	RiderID    string
 	DistanceKM float64
@@ -30,10 +33,12 @@ local now = redis.call('TIME')
 redis.call('GEOADD', KEYS[1], ARGV[3], ARGV[2], ARGV[1])
 redis.call('HSET', KEYS[2], 'lat', ARGV[2], 'lng', ARGV[3],
            'last_seen_ms', now[1]*1000 + math.floor(now[2]/1000))
+redis.call('EXPIRE', KEYS[2], 86400)
 redis.call('SET', KEYS[3], '1', 'EX', 60)
 return redis.call('PUBLISH', KEYS[4], 'changed')
 `)
 
+// Update atomically updates coordinates, refreshes presence and signals tracking subscribers.
 func (s *Store) Update(ctx context.Context, riderID string, lat, lng float64) error {
 	if riderID == "" || !validPoint(lat, lng) {
 		return errors.New("invalid rider location")
@@ -60,6 +65,7 @@ end
 return result
 `)
 
+// Nearby returns fresh riders nearest first and removes stale index entries.
 func (s *Store) Nearby(ctx context.Context, lat, lng, radiusKM float64) ([]Candidate, error) {
 	if !validPoint(lat, lng) || !(radiusKM > 0) || math.IsInf(radiusKM, 1) {
 		return nil, errors.New("invalid location search")
@@ -79,6 +85,7 @@ func (s *Store) Nearby(ctx context.Context, lat, lng, radiusKM float64) ([]Candi
 	return result, nil
 }
 
+// Online reports whether the most recent presence lease is still valid.
 func (s *Store) Online(ctx context.Context, id string) (bool, error) {
 	n, err := s.client.Exists(ctx, s.prefix+"rider:"+id+":online").Result()
 	return n == 1, err

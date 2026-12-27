@@ -48,6 +48,7 @@
         "security": [],
         "parameters": [],
         "responses": {
+          "429": { "$ref": "#/components/responses/RateLimited" },
           "200": {
             "description": "Success",
             "content": {
@@ -104,6 +105,7 @@
           }
         ],
         "responses": {
+          "429": { "$ref": "#/components/responses/RateLimited" },
           "201": {
             "description": "Success",
             "content": {
@@ -160,6 +162,7 @@
           }
         ],
         "responses": {
+          "429": { "$ref": "#/components/responses/RateLimited" },
           "200": {
             "description": "Success",
             "content": {
@@ -206,6 +209,7 @@
           }
         ],
         "responses": {
+          "429": { "$ref": "#/components/responses/RateLimited" },
           "200": {
             "description": "Success",
             "content": {
@@ -262,6 +266,7 @@
           }
         ],
         "responses": {
+          "429": { "$ref": "#/components/responses/RateLimited" },
           "200": {
             "description": "Success",
             "content": {
@@ -309,6 +314,7 @@
           }
         ],
         "responses": {
+          "429": { "$ref": "#/components/responses/RateLimited" },
           "204": {
             "description": "Success"
           },
@@ -358,6 +364,7 @@
           }
         ],
         "responses": {
+          "429": { "$ref": "#/components/responses/RateLimited" },
           "200": {
             "description": "Success",
             "content": {
@@ -413,6 +420,7 @@
           }
         ],
         "responses": {
+          "429": { "$ref": "#/components/responses/RateLimited" },
           "200": {
             "description": "Success",
             "content": {
@@ -455,6 +463,7 @@
           }
         ],
         "responses": {
+          "429": { "$ref": "#/components/responses/RateLimited" },
           "200": {
             "description": "Success"
           },
@@ -494,6 +503,7 @@
         ],
         "parameters": [],
         "responses": {
+          "429": { "$ref": "#/components/responses/RateLimited" },
           "200": {
             "description": "Success",
             "content": {
@@ -529,6 +539,22 @@
     }
   },
   "components": {
+    "responses": {
+      "RateLimited": {
+        "description": "API request limit exceeded",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds until the current limit window expires",
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" }
+          }
+        }
+      }
+    },
     "securitySchemes": {
       "bearer": {
         "type": "http",
@@ -600,6 +626,18 @@
               "PENDING",
               "SUCCEEDED"
             ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status_changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "assigned_at": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -867,8 +905,7 @@
               "KITCHEN_DELAY",
               "DISPATCH_STALL",
               "RIDER_OFFLINE",
-              "PICKUP_DELAY",
-              "UNKNOWN"
+              "PICKUP_DELAY"
             ]
           },
           "grounded_facts": {

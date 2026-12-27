@@ -1,4 +1,4 @@
-// Simulate a city of moving riders through the public HTTP contract.
+// Command simulate drives a city of moving riders through the public HTTP contract.
 package main
 
 import (
@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -35,9 +36,17 @@ type object = map[string]any
 var base = flag.String("base", "http://127.0.0.1:8080", "isolated test server URL")
 var count = flag.Int("orders", 200, "number of orders")
 var window = flag.Duration("window", 5*time.Second, "spread order releases over this duration")
+var pickupWait = flag.Duration("pickup-wait", 0, "maximum wait for a compatible second assignment before pickup")
 var hold = flag.Duration("delivery", 10*time.Second, "simulated time until delivery")
 var secret = os.Getenv("WEBHOOK_SECRET")
 var client = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{MaxIdleConns: 128, MaxIdleConnsPerHost: 128}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+type responseError struct {
+	method, path string
+	status       int
+}
+
+func (e *responseError) Error() string { return fmt.Sprintf("%s %s: %d", e.method, e.path, e.status) }
 
 func call(ctx context.Context, path string, a actor, data any, key string, out any) error {
 	method := "GET"
@@ -74,7 +83,7 @@ func call(ctx context.Context, path string, a actor, data any, key string, out a
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%s %s: %d", method, path, resp.StatusCode)
+		return &responseError{method, path, resp.StatusCode}
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
@@ -181,6 +190,7 @@ func (s *stats) ride(ctx context.Context, r actor, i int, started *sync.WaitGrou
 	poll := time.NewTicker(500 * time.Millisecond)
 	defer poll.Stop()
 	due := map[string]time.Time{}
+	waiting := map[string]time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -212,14 +222,28 @@ func (s *stats) ride(ctx context.Context, r actor, i int, started *sync.WaitGrou
 			seen := time.Now()
 			for _, o := range list.Offers {
 				if err := s.accept(ctx, r, o, seen); err != nil {
+					// A stale offer can be rejected between polling and acceptance.
+					var response *responseError
+					if !errors.As(err, &response) || response.status != http.StatusConflict {
+						s.fail(err)
+					}
+					continue
+				}
+				waiting[o.Order] = time.Now().Add(*pickupWait)
+			}
+			// Accept every available offer before collecting any food. A lone order
+			// leaves after a bounded wait even when it has no compatible partner.
+			fullBatch := len(waiting) >= min(r.Capacity, 2)
+			for orderID, deadline := range waiting {
+				if !fullBatch && time.Now().Before(deadline) {
+					continue
+				}
+				if err := status(ctx, orderID, r, "PICKED_UP"); err != nil {
 					s.fail(err)
 					continue
 				}
-				if err := status(ctx, o.Order, r, "PICKED_UP"); err != nil {
-					s.fail(err)
-					continue
-				}
-				due[o.Order] = time.Now().Add(*hold)
+				delete(waiting, orderID)
+				due[orderID] = time.Now().Add(*hold)
 			}
 		}
 	}
@@ -233,7 +257,7 @@ func latency(v []int64) []int64 {
 }
 func main() {
 	flag.Parse()
-	if secret == "" || *count < 1 || *count > 1000 || *window < 0 || *hold < 0 {
+	if secret == "" || *count < 1 || *count > 1000 || *window < 0 || *hold < 0 || *pickupWait < 0 {
 		fmt.Fprintln(os.Stderr, "Set WEBHOOK_SECRET, 1–1000 orders and nonnegative durations")
 		os.Exit(2)
 	}
@@ -264,7 +288,7 @@ func main() {
 	}
 	orders.Wait()
 	created := time.Since(start)
-	deadline := time.Now().Add(*hold + 60*time.Second)
+	deadline := time.Now().Add(*hold + *pickupWait + 60*time.Second)
 	for time.Now().Before(deadline) {
 		s.Lock()
 		done := s.delivered == *count

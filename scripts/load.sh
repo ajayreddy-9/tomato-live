@@ -1,6 +1,10 @@
 #!/bin/sh
 # Only the temporary project created by this run is removed.
 set -eu
+# Idle sleep can desynchronize the host signer and the Docker VM.
+if [ "$(uname -s)" = Darwin ] && command -v caffeinate >/dev/null 2>&1; then
+  caffeinate -i -w "$$" &
+fi
 export JWT_SECRET=$(openssl rand -hex 32)
 export WEBHOOK_SECRET=$(openssl rand -hex 32)
 project="tomato-load-$(openssl rand -hex 6)"
@@ -16,6 +20,13 @@ compose up -d --wait
 base="http://$(compose port api 8080)"
 curl -fsS --retry 6 --retry-connrefused "$base/readyz"
 echo
+# Verify the signing clocks before creating any orders.
+api_time=$(compose exec -T api date +%s)
+skew=$(( $(date +%s) - api_time ))
+if [ "$skew" -gt 300 ] || [ "$skew" -lt -300 ]; then
+  echo "Host and API clocks differ by ${skew}s. Sync the Docker VM clock before testing." >&2
+  exit 1
+fi
 compose exec -T postgres psql -U tomato -v ON_ERROR_STOP=1 <<'SQL'
 CREATE TABLE slot_log (active int, reserved int, capacity int);
 CREATE FUNCTION log_slots() RETURNS trigger LANGUAGE plpgsql AS $$

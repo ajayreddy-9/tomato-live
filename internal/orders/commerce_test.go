@@ -186,7 +186,7 @@ func TestCommerce(t *testing.T) {
 		status(customer, "ACCEPTED", 403)
 		status(restaurant, "ACCEPTED", 200)
 		status(restaurant, "READY", 200)
-		check("SELECT count(*)=1 FROM outbox WHERE topic='dispatch:attempt' AND payload=jsonb_build_object('order_id',$1::text)", o.ID)
+		check("SELECT count(*)=1 FROM outbox WHERE topic='dispatch:attempt' AND payload->>'order_id'=$1 AND payload ? 'traceparent' AND payload ? 'request_id'", o.ID)
 		token := restaurant
 		if i == 1 {
 			exec("INSERT INTO dispatch_offers(order_id,rider_id) VALUES($1,$2)", o.ID, rid)

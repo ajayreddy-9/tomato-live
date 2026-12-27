@@ -1,3 +1,4 @@
+// Package db serializes and applies embedded PostgreSQL migrations.
 package db
 
 import (

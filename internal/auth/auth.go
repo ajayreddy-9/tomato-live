@@ -1,3 +1,4 @@
+// Package auth validates bearer tokens and carries authenticated identities through HTTP requests.
 package auth
 
 import (
@@ -9,8 +10,10 @@ import (
 	"time"
 )
 
+// Role identifies the permissions assigned to an actor.
 type Role string
 
+// Supported actor roles.
 const (
 	Customer   Role = "customer"
 	Restaurant Role = "restaurant"
@@ -18,6 +21,7 @@ const (
 	Admin      Role = "admin"
 )
 
+// Principal binds an authenticated actor ID to its role.
 type Principal struct {
 	ID   string
 	Role Role
@@ -26,10 +30,14 @@ type claims struct {
 	Role Role `json:"role"`
 	jwt.RegisteredClaims
 }
+
+// Tokens signs and verifies expiring Tomato Live credentials.
 type Tokens struct{ secret []byte }
 
+// ErrInvalid indicates invalid claims, expiry or signature.
 var ErrInvalid = errors.New("invalid credentials")
 
+// NewTokens requires at least 32 bytes of signing material.
 func NewTokens(secret string) (*Tokens, error) {
 	if len(secret) < 32 {
 		return nil, errors.New("JWT secret requires at least 32 bytes")
@@ -39,6 +47,8 @@ func NewTokens(secret string) (*Tokens, error) {
 func (p Principal) valid() bool {
 	return p.ID != "" && (p.Role == Customer || p.Role == Restaurant || p.Role == Rider || p.Role == Admin)
 }
+
+// Issue signs a principal for the specified positive lifetime.
 func (t *Tokens) Issue(p Principal, ttl time.Duration) (string, error) {
 	if !p.valid() || ttl <= 0 {
 		return "", ErrInvalid
@@ -46,6 +56,8 @@ func (t *Tokens) Issue(p Principal, ttl time.Duration) (string, error) {
 	c := claims{p.Role, jwt.RegisteredClaims{Subject: p.ID, Issuer: "tomato-live", ExpiresAt: jwt.NewNumericDate(time.Now().Add(ttl))}}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString(t.secret)
 }
+
+// Verify checks the issuer, signing algorithm, expiry and identity.
 func (t *Tokens) Verify(raw string) (Principal, error) {
 	p, _, err := t.verify(raw)
 	return p, err
@@ -62,10 +74,13 @@ func (t *Tokens) verify(raw string) (Principal, time.Time, error) {
 
 type key struct{}
 
+// FromContext returns the authenticated principal when middleware has established one.
 func FromContext(ctx context.Context) (Principal, bool) {
 	p, ok := ctx.Value(key{}).(Principal)
 	return p, ok
 }
+
+// Require rejects invalid bearer tokens and bounds request lifetime by token expiry.
 func (t *Tokens) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Fields(r.Header.Get("Authorization"))

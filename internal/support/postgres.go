@@ -5,8 +5,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// Postgres loads support evidence from the order and its offer history.
 type Postgres struct{ Pool *pgxpool.Pool }
 
+// Load restricts the query to the customer and computes elapsed times using the database clock.
 func (p Postgres) Load(ctx context.Context, id, customer string) (Evidence, error) {
 	var e Evidence
 	r := &e.Route

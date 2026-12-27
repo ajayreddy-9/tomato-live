@@ -1,3 +1,4 @@
+// Package dispatch assigns ready orders through expiring rider reservations.
 package dispatch
 
 import (
@@ -11,11 +12,13 @@ import (
 	"tomato-live/internal/orders"
 )
 
+// Offers lists and accepts offers scoped to one authenticated rider.
 type Offers interface {
 	Offers(context.Context, string) ([]Offer, error)
 	Accept(context.Context, string, string) (orders.Order, error)
 }
 
+// Register mounts the rider-only list and acceptance routes.
 func Register(r chi.Router, s Offers, tokens *auth.Tokens, listeners ...orders.Listener) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

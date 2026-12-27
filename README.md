@@ -2,11 +2,11 @@
 
 Go backend for order dispatch and live tracking. PostgreSQL stores order and assignment state. Redis indexes rider locations and carries tracking notifications. Asynq processes dispatch and expiry jobs outside HTTP requests.
 
-[Live API documentation](https://api-production-59e4d11e.up.railway.app/docs) · [OpenAPI JSON](https://api-production-59e4d11e.up.railway.app/openapi.json) · [Readiness](https://api-production-59e4d11e.up.railway.app/readyz) · [Load test results](docs/performance.md)
+Hosted endpoints (available when the assessment service is running) · [API documentation](https://api-production-59e4d11e.up.railway.app/docs) · [OpenAPI JSON](https://api-production-59e4d11e.up.railway.app/openapi.json) · [Readiness](https://api-production-59e4d11e.up.railway.app/readyz) · [Load test results](docs/performance.md)
 
 ## Evaluate the API
 
-Use synthetic data only. Set the base URL and create a customer, restaurant and two nearby riders. The response contains bearer tokens. Keep them private.
+For local evaluation, [start the stack](#local-stack) with `ENABLE_EVAL_HOOKS=true` and set `BASE=http://localhost:8080`. Use synthetic data only. Set the base URL and create a customer, restaurant and two nearby riders. The response contains bearer tokens. Keep them private.
 
 ```sh
 BASE=https://api-production-59e4d11e.up.railway.app
@@ -63,7 +63,7 @@ Use `docker compose` in place of `docker-compose` if using the Docker CLI plugin
 
 - `/healthz` checks whether the process can respond.
 - `/readyz` returns 503 if either database cannot respond within the shared two-second budget.
-- `/metrics` exposes Prometheus runtime and process metrics.
+- `/metrics` exposes Prometheus runtime, process, HTTP, order, payment, rider and dispatch metrics.
 
 Stop the stack with `docker-compose --env-file .env -f deployments/docker-compose.yml down`. PostgreSQL data stays in the named volume.
 
@@ -80,6 +80,12 @@ go run ./cmd/server
 ```
 
 The server reads environment variables directly. Set HTTP_ADDR to 127.0.0.1:8080 for local-only host access. RUN_MODE defaults to all (HTTP and worker). Use api or worker to scale the processes independently. Both require the same PostgreSQL and Redis settings.
+
+## Tracing a request
+
+Search the JSON logs by the response’s `X-Trace-ID` (`trace_id`) or `X-Request-ID` (`request_id`). A valid W3C `traceparent` continues the caller’s trace. When an order becomes READY, the outbox carries that context to dispatch. Worker spans have their own `span_id`. Use `order_id` to connect separate requests and recovery jobs that start fresh traces.
+
+Trace IDs work locally without a collector. To export spans over OTLP/HTTP, set `OTEL_EXPORTER_OTLP_ENDPOINT` to the collector base URL or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` to the full traces URL.
 
 ## Checks
 
@@ -137,9 +143,23 @@ The test creates new data, verifies ownership, retries checkout and payment, the
 
 The outbox relay polls PostgreSQL every 150 ms and submits batches to the tomato-dispatch queue. Repeated tasks recheck the current locked order. Every two seconds a recovery sweep resubmits stranded READY orders and overdue offers. Each offer reserves one slot for 30 seconds. The worker prefers untried online riders within DISPATCH_RADIUS_KM (default 5), in distance order, skipping busy or locked riders. When all available riders have been tried, the least recently offered rider is eligible again.
 
-Poll GET /api/riders/{id}/offers with the rider bearer token and POST /api/riders/{id}/offers/{offerId}/accept. Acceptance checks presence and the database clock after locking. Success converts one reservation to an active assignment without changing READY. Repeated or late acceptance returns 409. Expiry releases the reservation before the next assignment attempt. Delivery and cancellation release capacity.
+Poll GET /api/riders/{id}/offers with the rider bearer token and POST /api/riders/{id}/offers/{offerId}/accept. Acceptance checks Redis presence before opening the transaction. After locking the order, offer and rider, PostgreSQL checks the deadline against its own clock. The presence lease can expire during a lock wait. Success converts one reservation to an active assignment without changing READY. Repeated or late acceptance returns 409. Expiry releases the reservation before the next assignment attempt. Delivery and cancellation release capacity.
 
 Run `python3 scripts/journey.py --expiry` with the same environment as the checkout test to wait through an actual expiry, reject the original offer and complete delivery with the second rider.
+
+## Dispatch bonuses
+
+Dispatch can reserve a second order while the first offer is pending or its assignment is awaiting pickup. Both orders must use the same restaurant and have destinations within 1 km. Reservations and active assignments together cannot exceed the rider’s configured capacity or two slots. Riders can accept both offers before pickup using the existing acceptance endpoint.
+
+When ready demand at a restaurant reaches the nearby rider count (and is at least two), dispatch prefers eligible riders carrying one order when distances are equal. Previously untried riders retain priority. This is a distance-based heuristic and does not use road routing.
+
+Redis enforces a fixed 60-second API limit of 20,000 requests per peer address (exceeding it returns 429 with Retry-After). Payment webhooks, health probes and documentation routes are exempt, unverified bearer tokens are never hashed into Redis keys, and Redis failures fail open with a warning log. Forwarded headers are ignored unless `TRUST_PROXY=true` is explicitly set (in which case `X-Real-IP` is used).
+
+Reference reverse-proxy and Kubernetes manifests live in `deployments/nginx.conf` (least_conn with `proxy_buffering off` for SSE) and `deployments/k8s/` (`api-deployment.yaml`, `worker-deployment.yaml`, `hpa.yaml`). Both `api` and `worker` modes serve `/healthz`, `/readyz` and `/metrics`.
+
+## Dispatch timing
+
+Prometheus exposes `tomato_dispatch_ready_to_first_offer_seconds`, `tomato_dispatch_outbox_wait_seconds`, `tomato_dispatch_queue_wait_seconds` and `tomato_dispatch_selection_seconds` at `/metrics`. Outbox and queue histograms include retry attempts. Queue timing begins at the enqueue attempt. Use these alongside task duration to locate delays. Run load profiles on fresh stacks or allow old rider presence leases to expire between runs.
 
 ## Live tracking
 
@@ -176,18 +196,27 @@ Operations can inspect tomato_support_answers_total by reason and source. These 
 
 ## Dispatch load tests
 
+Both local Docker profiles delivered every order with zero duplicate assignments, capacity violations or outstanding reservations. First-offer latency measures the time from the READY outbox event to the first persisted offer.
+
+| Profile with 100 riders | Delivered | First offer p95 | Acceptance p95 | Peak active per rider |
+|---|---:|---:|---:|---:|
+| 200 orders in 5 s, up to 6 s for a second offer | 200/200 | 300.8 ms | 706 ms | 2 |
+| 300 orders in 120 s, immediate pickup | 300/300 | 286.4 ms | 681 ms | 1 |
+
+The two-minute run recorded 300 successful payment webhooks and zero HTTP 401 responses. See [measurements and test conditions](docs/performance.md).
+
 From the repository root, build a dedicated image and run either profile. Requires Go, Docker Compose and OpenSSL. The manual GitHub Actions workflow **Dispatch load tests** runs both profiles.
 
 ```sh
 export LOAD_IMAGE=tomato-live:load
 docker build -t "$LOAD_IMAGE" -f deployments/Dockerfile .
-./scripts/load.sh -orders 200 -window 5s
+./scripts/load.sh -orders 200 -window 5s -pickup-wait 6s
 ./scripts/load.sh -orders 300 -window 120s
 ```
 
 Each run starts a separate Compose project with a random loopback port, disposable PostgreSQL and Redis storage, new credentials and no model key. The shell wrapper removes its test containers on exit. To run the Go client alone, set WEBHOOK_SECRET and use `go run ./scripts/simulate.go -base http://127.0.0.1:8080` against a fresh evaluation server. This writes orders and requires enabled test hooks.
 
-The client uses 100 riders with capacity two, ten co-located restaurants and one customer per order. Riders move on circular paths, send a location every five seconds and poll for offers every 500 ms. They accept immediately, pick up, and simulate delivery after ten seconds. The release window controls order starts. The run continues until delivery or timeout. This exercises dispatch and capacity turnover, not realistic travel times, SSE fan-out or model throughput.
+The client uses 100 riders with capacity two, ten co-located restaurants and one customer per order. Riders move on circular paths, send a location every five seconds and poll for offers every 500 ms. Riders accept available offers before pickup and simulate delivery ten seconds after pickup. The burst command allows a rider with one assignment to wait up to six seconds for a compatible offer. The two-minute command uses immediate pickup after accepting available offers. The release window controls order starts. The run continues until delivery or timeout. This exercises dispatch and capacity turnover, not realistic travel times, SSE fan-out or model throughput.
 
 The client checks each accepted order and tracks active assignments. A test-only PostgreSQL trigger records every committed rider counter update. SQL verifies capacity, zero residual reservations, and exactly one accepted offer matching each delivered order. First-offer latency uses the first dispatch outbox timestamp through the first persisted offer. Client acceptance latency runs from the READY request to the acceptance response and includes polling time. See [local measurements](docs/performance.md).
 

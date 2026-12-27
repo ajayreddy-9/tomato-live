@@ -15,6 +15,7 @@ import (
 	"tomato-live/internal/auth"
 )
 
+// Locations seeds the presence and position of a new evaluation rider.
 type Locations interface {
 	Update(context.Context, string, float64, float64) error
 }
@@ -37,6 +38,7 @@ type actor struct {
 	Capacity int    `json:"capacity,omitempty"`
 }
 
+// Register mounts synthetic actor provisioning and must only be called when evaluation is enabled.
 func Register(r chi.Router, pool *pgxpool.Pool, tokens *auth.Tokens, locations Locations) {
 	r.Post("/api/eval/actors", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -86,17 +88,19 @@ func Register(r chi.Router, pool *pgxpool.Pool, tokens *auth.Tokens, locations L
 			if _, err = tx.CopyFrom(ctx, pgx.Identifier{"riders"}, []string{"id", "capacity"}, pgx.CopyFromRows(riders)); err != nil {
 				return err
 			}
-			for _, a := range result["riders"] {
-				if err := locations.Update(ctx, a.ID, *s.Near.Lat, *s.Near.Lng); err != nil {
-					return err
-				}
-			}
 			return nil
 		})
 		if err != nil {
 			w.WriteHeader(503)
 			_, _ = w.Write([]byte(`{"error":{"code":"UNAVAILABLE","message":"Actor provisioning failed","details":{}}}`))
 			return
+		}
+		for _, a := range result["riders"] {
+			if err := locations.Update(ctx, a.ID, *s.Near.Lat, *s.Near.Lng); err != nil {
+				w.WriteHeader(503)
+				_, _ = w.Write([]byte(`{"error":{"code":"UNAVAILABLE","message":"Rider location seeding failed","details":{}}}`))
+				return
+			}
 		}
 		_ = json.NewEncoder(w).Encode(result)
 	})

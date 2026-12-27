@@ -14,7 +14,7 @@ var (
 	mismatch = errors.New("amount mismatch")
 )
 
-func record(ctx context.Context, pool *pgxpool.Pool, e event) error {
+func recordSuccessfulPayment(ctx context.Context, pool *pgxpool.Pool, e event) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		var total int64
 		var paid bool

@@ -16,6 +16,7 @@ import (
 
 var queries = promauto.NewCounterVec(prometheus.CounterOpts{Name: "tomato_support_answers_total", Help: "Support answers by observed delay signal and tool selector."}, []string{"reason", "source"})
 
+// Register mounts the customer-only support endpoint.
 func Register(r chi.Router, tokens *auth.Tokens, s Service) {
 	r.With(tokens.Require).Post("/api/support/ask", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

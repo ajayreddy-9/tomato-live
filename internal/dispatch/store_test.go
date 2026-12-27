@@ -4,12 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"tomato-live/db"
+	"tomato-live/internal/auth"
+	"tomato-live/internal/orders"
 	"tomato-live/internal/riders"
 )
 
@@ -124,4 +130,169 @@ func TestDispatchRace(t *testing.T) {
 	if err := s.recoverOrders(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// A second order can share a rider only while both pickups and drops are compatible.
+	batchRider := one(`INSERT INTO actors(role) VALUES ('rider') RETURNING id`)
+	exec("INSERT INTO riders(id,capacity) VALUES($1,2)", batchRider)
+	batch := New(pool, ranked{{RiderID: batchRider}}, 5)
+	firstOrder := makeOrder()
+	if err := batch.reconcile(ctx, firstOrder); err != nil {
+		t.Fatal(err)
+	}
+	offers, err := batch.Offers(ctx, batchRider)
+	if err != nil || len(offers) != 1 {
+		t.Fatalf("first batch offer %v %v", offers, err)
+	}
+
+	firstOffer := offers[0].ID
+	incompatible := makeOrder()
+	exec("UPDATE orders SET delivery_lat=18 WHERE id=$1", incompatible)
+	if err := batch.reconcile(ctx, incompatible); err != nil {
+		t.Fatal(err)
+	}
+	offers, err = batch.Offers(ctx, batchRider)
+	if err != nil || len(offers) != 1 || offers[0].ID != firstOffer {
+		t.Fatalf("incompatible order used the remaining reservation: %v %v", offers, err)
+	}
+	compatible := makeOrder()
+	if err := batch.reconcile(ctx, compatible); err != nil {
+		t.Fatal(err)
+	}
+	offers, err = batch.Offers(ctx, batchRider)
+	if err != nil || len(offers) != 2 {
+		t.Fatalf("expected two compatible pending offers: %v %v", offers, err)
+	}
+	var secondOffer string
+	for _, offer := range offers {
+		if offer.OrderID == compatible {
+			secondOffer = offer.ID
+		}
+	}
+	if secondOffer == "" {
+		t.Fatal("missing second batch reservation")
+	}
+	if _, err := batch.Accept(ctx, batchRider, firstOffer); err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE orders SET delivery_lat=18 WHERE id=$1", compatible)
+	if _, err := batch.Accept(ctx, batchRider, secondOffer); !errors.Is(err, conflict) {
+		t.Fatalf("changed route accepted: %v", err)
+	}
+	exec("UPDATE orders SET delivery_lat=17 WHERE id=$1", compatible)
+	if err := batch.reconcile(ctx, compatible); err != nil {
+		t.Fatal(err)
+	}
+	offers, err = batch.Offers(ctx, batchRider)
+	if err != nil || len(offers) != 1 {
+		t.Fatalf("retry offer %v %v", offers, err)
+	}
+	if _, err := batch.Accept(ctx, batchRider, offers[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if one("SELECT active_order_count::text||':'||reserved_count FROM riders WHERE id=$1", batchRider) != "2:0" {
+		t.Fatal("invalid batch capacity")
+	}
+
+	surgeRider := one(`INSERT INTO actors(role) VALUES ('rider') RETURNING id`)
+	idleRider := one(`INSERT INTO actors(role) VALUES ('rider') RETURNING id`)
+	exec("INSERT INTO riders(id,capacity) VALUES($1,2),($2,2)", surgeRider, idleRider)
+	single := New(pool, ranked{{RiderID: surgeRider}}, 5)
+	pickupOrder := makeOrder()
+	if err := single.reconcile(ctx, pickupOrder); err != nil {
+		t.Fatal(err)
+	}
+	offers, err = single.Offers(ctx, surgeRider)
+	if err != nil || len(offers) != 1 {
+		t.Fatalf("surge setup %v %v", offers, err)
+	}
+	if _, err = single.Accept(ctx, surgeRider, offers[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	surge := New(pool, ranked{{RiderID: idleRider, DistanceKM: 0}, {RiderID: surgeRider, DistanceKM: 0.3}}, 5)
+	order := makeOrder()
+	if err := surge.reconcile(ctx, order); err != nil {
+		t.Fatal(err)
+	}
+	offers, err = surge.Offers(ctx, idleRider)
+	if err != nil || len(offers) != 1 || offers[0].OrderID != order {
+		t.Fatalf("farther rider selected %v %v", offers, err)
+	}
+	tiedRider := one(`INSERT INTO actors(role) VALUES ('rider') RETURNING id`)
+	exec("INSERT INTO riders(id,capacity) VALUES($1,2)", tiedRider)
+	tied := New(pool, ranked{{RiderID: tiedRider, DistanceKM: 0.3}, {RiderID: surgeRider, DistanceKM: 0.3}}, 5)
+	order = makeOrder()
+	if err := tied.reconcile(ctx, order); err != nil {
+		t.Fatal(err)
+	}
+	offers, err = tied.Offers(ctx, surgeRider)
+	if err != nil || len(offers) != 1 || offers[0].OrderID != order {
+		t.Fatalf("surge tie preference %v %v", offers, err)
+	}
+
+	// Hold the rider row as batch acceptance would, and prove pickup waits for it.
+	batchOffer := offers[0].ID
+	tokens, err := auth.NewTokens(strings.Repeat("x", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := tokens.Issue(auth.Principal{ID: surgeRider, Role: auth.Rider}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	orders.Register(router, pool, tokens)
+	lock, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback(ctx)
+	var blockerPID int32
+	if err := lock.QueryRow(ctx, "SELECT pg_backend_pid() FROM riders WHERE id=$1 FOR UPDATE", surgeRider).Scan(&blockerPID); err != nil {
+		t.Fatal(err)
+	}
+	pickupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pickup := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, "/api/orders/"+pickupOrder+"/status", strings.NewReader(`{"status":"PICKED_UP"}`)).WithContext(pickupCtx)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		pickup <- response.Code
+	}()
+	for {
+		var blocked bool
+		err := pool.QueryRow(pickupCtx, `SELECT EXISTS (
+            SELECT FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))
+        )`, blockerPID).Scan(&blocked)
+		if err != nil {
+			t.Fatalf("pickup did not wait for rider lock: %v", err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case status := <-pickup:
+			t.Fatalf("pickup completed before rider lock was released: %d", status)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := lock.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case status := <-pickup:
+		if status != http.StatusOK {
+			t.Fatalf("pickup returned %d", status)
+		}
+	case <-pickupCtx.Done():
+		t.Fatal(pickupCtx.Err())
+	}
+	if _, err := tied.Accept(ctx, surgeRider, batchOffer); !errors.Is(err, conflict) {
+		t.Fatalf("batch accepted after pickup: %v", err)
+	}
+	if one("SELECT reserved_count::text FROM riders WHERE id=$1", surgeRider) != "0" {
+		t.Fatal("invalidated batch retained its reservation")
+	}
+
 }

@@ -3,8 +3,13 @@ package dispatch
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+	"go.opentelemetry.io/otel/codes"
 	"log/slog"
 	"time"
+	"tomato-live/internal/observability"
 
 	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5"
@@ -13,6 +18,7 @@ import (
 
 const queue = "tomato-dispatch"
 
+// Start launches queue consumers, the outbox relay and recovery sweep and returns a shutdown function.
 func (s *Store) Start(ctx context.Context, cache redis.UniversalClient) (func(), error) {
 	server := asynq.NewServerFromRedisClient(cache, asynq.Config{
 		Concurrency: 12, Queues: map[string]int{queue: 1},
@@ -21,12 +27,31 @@ func (s *Store) Start(ctx context.Context, cache redis.UniversalClient) (func(),
 	})
 	handler := asynq.HandlerFunc(func(ctx context.Context, t *asynq.Task) error {
 		var payload struct {
-			OrderID string `json:"order_id"`
+			observability.Carrier
+			OrderID  string    `json:"order_id"`
+			QueuedAt time.Time `json:"queued_at"`
 		}
 		if json.Unmarshal(t.Payload(), &payload) != nil || payload.OrderID == "" {
 			return asynq.SkipRetry
 		}
-		return s.reconcile(ctx, payload.OrderID)
+		ctx, span := payload.Consume(ctx, t.Type())
+		defer span.End()
+		start := time.Now()
+		if t.Type() == "dispatch:attempt" && !payload.QueuedAt.IsZero() {
+			if wait := start.Sub(payload.QueuedAt); wait >= 0 {
+				queueWait.Observe(wait.Seconds())
+			}
+		}
+		err := s.reconcile(ctx, payload.OrderID)
+		taskDuration.Observe(time.Since(start).Seconds())
+		log := observability.Logger(ctx).With("task", t.Type(), "order_id", payload.OrderID, "duration_ms", time.Since(start).Milliseconds())
+		if err != nil {
+			span.SetStatus(codes.Error, "dispatch failed")
+			log.Error("dispatch.task_failed")
+		} else {
+			log.Debug("dispatch.task_completed")
+		}
+		return err
 	})
 	if err := server.Start(handler); err != nil {
 		return nil, err
@@ -51,7 +76,7 @@ func (s *Store) Start(ctx context.Context, cache redis.UniversalClient) (func(),
 				err = s.recoverOrders(ctx)
 			}
 			if err != nil && ctx.Err() == nil {
-				slog.Error("dispatch relay", "error", err)
+				slog.Error("dispatch.relay_failed", "error_type", fmt.Sprintf("%T", err))
 			}
 		}
 	}()
@@ -84,6 +109,22 @@ func (s *Store) publish(ctx context.Context, client *asynq.Client) error {
 			if e.Topic == "offer:expire" {
 				e.At = e.At.Add(time.Second - time.Nanosecond).Truncate(time.Second)
 			}
+			if e.Topic == "dispatch:attempt" {
+				// Queue timing is transport metadata. Preserve the trace carrier.
+				var payload map[string]any
+				if err = json.Unmarshal(e.Payload, &payload); err != nil {
+					return err
+				}
+				now := time.Now().UTC()
+				payload["queued_at"] = now
+				e.Payload, err = json.Marshal(payload)
+				if err != nil {
+					return err
+				}
+				if !now.Before(e.At) {
+					outboxWait.Observe(now.Sub(e.At).Seconds())
+				}
+			}
 			_, err = client.EnqueueContext(ctx, asynq.NewTask(e.Topic, e.Payload), asynq.Queue(queue), asynq.ProcessAt(e.At), asynq.Timeout(10*time.Second))
 			if err != nil {
 				return err
@@ -103,9 +144,16 @@ func (s *Store) recoverOrders(ctx context.Context) error {
  SELECT 'dispatch:attempt',jsonb_build_object('order_id',o.id)
  FROM orders o WHERE status='READY' AND assigned_rider_id IS NULL
  AND NOT EXISTS (SELECT FROM dispatch_offers f WHERE f.order_id=o.id
- AND f.status='PENDING' AND f.expires_at>now())
+ AND f.status='PENDING' AND f.expires_at>clock_timestamp())
  AND NOT EXISTS (SELECT FROM outbox b WHERE b.topic='dispatch:attempt'
- AND b.payload->>'order_id'=o.id::text AND (b.published_at IS NULL OR b.published_at>now()-interval '1 second'))
+ AND b.payload->>'order_id'=o.id::text AND (b.published_at IS NULL OR b.published_at>clock_timestamp()-interval '1 second'))
  FOR UPDATE OF o SKIP LOCKED`)
 	return err
 }
+
+var taskDuration = promauto.NewHistogram(prometheus.HistogramOpts{Name: "tomato_dispatch_task_duration_seconds", Help: "Worker processing time excluding queue delay."})
+
+var selectionDuration = promauto.NewHistogram(prometheus.HistogramOpts{Name: "tomato_dispatch_selection_seconds", Help: "Rider selection time.", Buckets: append(append([]float64{}, prometheus.DefBuckets...), 20, 30, 60)})
+var outboxWait = promauto.NewHistogram(prometheus.HistogramOpts{Name: "tomato_dispatch_outbox_wait_seconds", Help: "Time from outbox availability to enqueue attempt.", Buckets: append(append([]float64{}, prometheus.DefBuckets...), 20, 30, 60)})
+var queueWait = promauto.NewHistogram(prometheus.HistogramOpts{Name: "tomato_dispatch_queue_wait_seconds", Help: "Time from enqueue attempt to worker start.", Buckets: append(append([]float64{}, prometheus.DefBuckets...), 20, 30, 60)})
+var readyToFirstOffer = promauto.NewHistogram(prometheus.HistogramOpts{Name: "tomato_dispatch_ready_to_first_offer_seconds", Help: "Time from READY to first committed offer.", Buckets: append(append([]float64{}, prometheus.DefBuckets...), 20, 30, 60)})

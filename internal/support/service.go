@@ -1,3 +1,4 @@
+// Package support answers customer questions using authorized order and tracking evidence.
 package support
 
 import (
@@ -14,6 +15,7 @@ const (
 	diagnostics = "get_delay_diagnostics"
 )
 
+// Evidence combines an order route with payment and timing signals.
 type Evidence struct {
 	Route       tracking.Route
 	Paid        bool
@@ -22,21 +24,29 @@ type Evidence struct {
 	Expired     int
 }
 
+// Reader loads evidence for a specific order and customer.
 type Reader interface {
 	Load(context.Context, string, string) (Evidence, error)
 }
+
+// Tracker obtains the same snapshot used by the live stream.
 type Tracker interface {
 	Snapshot(context.Context, tracking.Route) (tracking.Snapshot, error)
 }
+
+// Selector chooses a read-only tool without receiving order credentials.
 type Selector interface {
 	Choose(context.Context, string) (string, error)
 }
+
+// Service binds model-selected tools to the authorized customer and order.
 type Service struct {
 	Orders   Reader
 	Tracking Tracker
 	Model    Selector
 }
 
+// Facts records the evidence and tool used to construct a support answer.
 type Facts struct {
 	tracking.Snapshot
 	Paid        bool   `json:"paid"`
@@ -47,6 +57,8 @@ type Facts struct {
 	Tool        string `json:"tool"`
 	Source      string `json:"source"`
 }
+
+// Answer combines the rendered explanation with the authoritative order status and delay signal.
 type Answer struct {
 	Text   string        `json:"answer"`
 	Status orders.Status `json:"order_status"`
@@ -131,6 +143,7 @@ func describe(f Facts, explain bool) Answer {
 	return Answer{text, f.Status, reason, f}
 }
 
+// Ask checks ownership before inference and reloads evidence before rendering the response.
 func (s Service) Ask(ctx context.Context, customer, id, question string) (Answer, error) {
 	// Authorize before external calls. The model receives no database identifiers.
 	_, err := s.Orders.Load(ctx, id, customer)
@@ -139,7 +152,7 @@ func (s Service) Ask(ctx context.Context, customer, id, question string) (Answer
 	}
 	tool, source := snapshot, "fallback"
 	q := strings.ToLower(question)
-	for _, word := range []string{"why", "late", "delay", "taking", "slow", "stuck"} {
+	for _, word := range []string{"why", "late", "delay", "taking", "slow", "stuck", "holding", "wait"} {
 		if strings.Contains(q, word) {
 			tool = diagnostics
 			break

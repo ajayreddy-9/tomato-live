@@ -1,3 +1,4 @@
+// Package tracking streams customer-owned delivery updates and estimates remaining travel time.
 package tracking
 
 import (
@@ -7,12 +8,17 @@ import (
 	"tomato-live/internal/orders"
 )
 
+// Point holds latitude and longitude in degrees.
 type Point struct{ Lat, Lng float64 }
+
+// Route describes the delivery legs and assigned rider for one order.
 type Route struct {
 	Status       orders.Status
 	Rider        string
 	Pickup, Drop Point
 }
+
+// Snapshot is the complete customer-visible state for one tracking update.
 type Snapshot struct {
 	Status orders.Status `json:"status"`
 	Lat    *float64      `json:"rider_lat"`
@@ -27,8 +33,10 @@ func distance(a, b Point) float64 {
 	return 12742000 * math.Asin(math.Sqrt(min(1, h)))
 }
 
+// Terminal reports whether the stream should close after the next snapshot.
 func (r Route) Terminal() bool { return r.Status == orders.Delivered || r.Status == orders.Cancelled }
 
+// Snapshot estimates remaining travel and hides stale or terminal coordinates.
 func (r Route) Snapshot(location *Point) Snapshot {
 	s := Snapshot{Status: r.Status}
 	if r.Status == orders.Delivered {
@@ -52,11 +60,15 @@ func (r Route) Snapshot(location *Point) Snapshot {
 	return s
 }
 
+// RouteReader resolves a route only for its owning customer.
 type RouteReader interface {
 	Load(context.Context, string, string) (Route, error)
 }
+
+// Postgres reads route details from orders and restaurants.
 type Postgres struct{ Pool *pgxpool.Pool }
 
+// Load returns the customer-owned route or an error if it is inaccessible.
 func (p Postgres) Load(ctx context.Context, id, customer string) (Route, error) {
 	var r Route
 	err := p.Pool.QueryRow(ctx, `SELECT o.status,coalesce(o.assigned_rider_id::text,''),s.lat,s.lng,o.delivery_lat,o.delivery_lng
